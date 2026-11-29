@@ -48,8 +48,9 @@
 
 ✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. WARP es el adaptador por
 software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
-de 64 y la segunda de 256. No cuenta la salida del bucle por onda individual, que no se
-ha ejecutado en la GPU.
+de 64 y la segunda de 256. Uno de los 116 errores solo se detecta el 90 % de las veces
+(ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
+ejecutado en la GPU.
 
 </details>
 
@@ -81,8 +82,7 @@ ha ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** automatizar los controles de «Sensibilidad»
-- [ ] Suma de enteros en grupos de 256
+- [ ] **Siguiente:** suma de enteros en grupos de 256
 - [ ] Floats en bucles anidados
 - [ ] `return` dentro de bucles y tres niveles de bucle
 - [ ] NaN, infinitos, denormales y `min16float`
@@ -343,6 +343,25 @@ física y recalcula la suma en ese orden.
 <details>
 <summary><b>Sensibilidad: ¿detecta barreras que faltan?</b></summary>
 
+`tests/controls.py` rompe los shaders de 116 formas y comprueba que la prueba da FAIL.
+Tarda unos 5 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
+
+```powershell
+python tests/controls.py                                 # todos
+python tests/controls.py --reps 1                        # rápido, menos de un minuto
+python tests/controls.py --only "float_" --adapter 1     # un subconjunto, en WARP
+```
+
+Devuelve 0 si no hay ningún control sin detectar, 1 si lo hay o falla un shader original,
+y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 34 de los 116.
+
+**Resultado en la RTX 4070 SUPER:** los 116 se detectan. 115 fallaron en todas las
+ejecuciones; quitar «any: tras limpiar» en `float_divergence_logical256` es una carrera
+que aparece el 90 % de las veces (90 de 100). Con `--reps 1` puede salir como MAL una de
+cada diez veces.
+
+El resto de la sección resume las medidas hechas a mano antes de automatizarlas.
+
 Medido en una RTX 4070 SUPER y en WARP (`--adapter 1`) quitando barreras de
 `prefix_logical64.hlsl`. Con solo 2 grupos y la entrada en el heap UPLOAD, la
 GPU pasaba 93 de 100 veces sin ninguna barrera.
@@ -383,7 +402,7 @@ grupo se repitieron 10 veces: FAIL 10/10 en los 8 y en los 11. WARP: 5/8 y 8/11.
 versión de DXC y del driver.
 
 En `float_divergence.hlsl` la GPU da FAIL 10/10 en 17 cambios con grupos de 64 y en
-21 con grupos de 256 (WARP: 12/17 y 16/21). Quitar la barrera «any: tras leer» no da
+21 con grupos de 256, uno de ellos intermitente (WARP: 12/17 y 16/21). Quitar la barrera «any: tras leer» no da
 FAIL porque es redundante: entre esa lectura y el siguiente borrado de `gsAny` hay
 siempre otras barreras. Salir del bucle por onda individual tampoco se probó aquí.
 
@@ -420,6 +439,7 @@ wave64-prefix-test/
 ├── build.bat                     compila sin CMake
 ├── assets/                       gráficos de este README (charts.py los genera)
 ├── src/main.cpp                  host D3D12 en C++17
+├── tests/controls.py             controles de sensibilidad
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
     ├── divergence.hlsl           operaciones de onda dentro de ramas y bucles
