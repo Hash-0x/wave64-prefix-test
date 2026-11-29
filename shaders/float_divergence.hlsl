@@ -15,6 +15,10 @@
 // La segunda condición mira los últimos bits: un solo redondeo distinto cambia el
 // flujo. Con los datos exactos el orden no influye.
 //
+// Con NESTED, el cuerpo del bucle es otro bucle divergente (ver la versión
+// PHYSICAL): sus vueltas y su salida dependen de los bits de acc, y al terminar
+// todas las lanes del bucle externo comparten un mínimo.
+//
 // Las lanes inactivas aportan 0 a las sumas (x + 0 == x sin redondeo) y no votan
 // en el mínimo, así que el árbol de sumas es el mismo sea cual sea la máscara.
 //
@@ -43,7 +47,17 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
         const float mn = WaveActiveMin(x);
         for (uint i = 0; i < trips; ++i)
         {
+#if defined(NESTED)
+            const uint laps = (asuint(acc) + gi) & 3;
+            for (uint j = 0; j < laps; ++j)
+            {
+                acc += WavePrefixSum(x);
+                if ((asuint(acc) & 7) == j + 1) break;
+            }
+            acc += WaveActiveMin(x);            // otra vez todas las del bucle externo
+#else
             acc += WavePrefixSum(x);
+#endif
             if (acc < mn || (asuint(acc) & 7) == i + 1) break;
         }
     }
@@ -128,7 +142,23 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
     for (uint i = 0; i < 64; ++i)
     {
         if (!EmuAnyActive(gi, active)) break;   // igual para todos los hilos del grupo
+#if defined(NESTED)
+        const uint laps = (asuint(acc) + lane) & 3;
+        bool inner      = active && laps > 0;
+        for (uint j = 0; j < 8; ++j)            // 4 vueltas como mucho (laps <= 3)
+        {
+            if (!EmuAnyActive(gi, inner)) break;
+            const float part = EmuPrefixSum(gi, lane, inner ? x : 0.0);
+            if (inner)
+            {
+                acc += part;
+                inner = (asuint(acc) & 7) != j + 1 && j + 1 < laps;
+            }
+        }
+        const float sum = EmuActiveMin(wave, lane, x, active);
+#else
         const float sum = EmuPrefixSum(gi, lane, active ? x : 0.0);
+#endif
         if (active)
         {
             acc += sum;

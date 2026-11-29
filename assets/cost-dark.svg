@@ -1,26 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 334" width="880" height="334" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Coste de emular wave64 frente a la ruta física</title><desc id="d">Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Floats con divergencia: 3,2 y 3,4.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 396" width="880" height="396" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Coste de emular wave64 frente a la ruta física</title><desc id="d">Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9.</desc>
 <text x="0.0" y="24.0" fill="#f0efec" font-size="18" text-anchor="start" font-weight="600">Coste de emular wave64 frente a la ruta física</text>
 <text x="0.0" y="46.0" fill="#c3c2b7" font-size="13" text-anchor="start" font-weight="400">Tiempo de GPU por dispatch en una RTX 4070 SUPER. Menos es mejor; 1 = ruta física.</text>
 <rect x="190" y="64" width="12" height="12" rx="3" fill="#3987e5"/>
 <text x="208.0" y="74.5" fill="#c3c2b7" font-size="12.5" text-anchor="start" font-weight="400">Grupos de 64 hilos</text>
 <rect x="360" y="64" width="12" height="12" rx="3" fill="#d95926"/>
 <text x="378.0" y="74.5" fill="#c3c2b7" font-size="12.5" text-anchor="start" font-weight="400">Grupos de 256 hilos</text>
-<line x1="190.0" y1="96.0" x2="190.0" y2="282.0" stroke="#565c66" stroke-width="1"/>
-<text x="190.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">0</text>
-<line x1="280.0" y1="96.0" x2="280.0" y2="282.0" stroke="#262b33" stroke-width="1"/>
-<text x="280.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×1</text>
-<line x1="370.0" y1="96.0" x2="370.0" y2="282.0" stroke="#262b33" stroke-width="1"/>
-<text x="370.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×2</text>
-<line x1="460.0" y1="96.0" x2="460.0" y2="282.0" stroke="#262b33" stroke-width="1"/>
-<text x="460.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×3</text>
-<line x1="550.0" y1="96.0" x2="550.0" y2="282.0" stroke="#262b33" stroke-width="1"/>
-<text x="550.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×4</text>
-<line x1="640.0" y1="96.0" x2="640.0" y2="282.0" stroke="#262b33" stroke-width="1"/>
-<text x="640.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×5</text>
-<line x1="730.0" y1="96.0" x2="730.0" y2="282.0" stroke="#262b33" stroke-width="1"/>
-<text x="730.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×6</text>
-<line x1="820.0" y1="96.0" x2="820.0" y2="282.0" stroke="#262b33" stroke-width="1"/>
-<text x="820.0" y="301.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×7</text>
+<line x1="190.0" y1="96.0" x2="190.0" y2="344.0" stroke="#565c66" stroke-width="1"/>
+<text x="190.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">0</text>
+<line x1="280.0" y1="96.0" x2="280.0" y2="344.0" stroke="#262b33" stroke-width="1"/>
+<text x="280.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×1</text>
+<line x1="370.0" y1="96.0" x2="370.0" y2="344.0" stroke="#262b33" stroke-width="1"/>
+<text x="370.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×2</text>
+<line x1="460.0" y1="96.0" x2="460.0" y2="344.0" stroke="#262b33" stroke-width="1"/>
+<text x="460.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×3</text>
+<line x1="550.0" y1="96.0" x2="550.0" y2="344.0" stroke="#262b33" stroke-width="1"/>
+<text x="550.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×4</text>
+<line x1="640.0" y1="96.0" x2="640.0" y2="344.0" stroke="#262b33" stroke-width="1"/>
+<text x="640.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×5</text>
+<line x1="730.0" y1="96.0" x2="730.0" y2="344.0" stroke="#262b33" stroke-width="1"/>
+<text x="730.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×6</text>
+<line x1="820.0" y1="96.0" x2="820.0" y2="344.0" stroke="#262b33" stroke-width="1"/>
+<text x="820.0" y="363.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">×7</text>
 <text x="176.0" y="131.5" fill="#f0efec" font-size="13.5" text-anchor="end" font-weight="400">Divergencia</text>
 <path d="M190 106.0H510.0a4 4 0 0 1 4 4V122.0a4 4 0 0 1 -4 4H190Z" fill="#3987e5"/>
 <text x="522.0" y="120.5" fill="#f0efec" font-size="13" text-anchor="start" font-weight="600">×3,6</text>
@@ -36,6 +36,11 @@
 <text x="486.0" y="244.5" fill="#f0efec" font-size="13" text-anchor="start" font-weight="600">×3,2</text>
 <path d="M190 252.0H492.0a4 4 0 0 1 4 4V268.0a4 4 0 0 1 -4 4H190Z" fill="#d95926"/>
 <text x="504.0" y="266.5" fill="#f0efec" font-size="13" text-anchor="start" font-weight="600">×3,4</text>
-<line x1="280.0" y1="96.0" x2="280.0" y2="284.0" stroke="#f0efec" stroke-width="1.5" stroke-dasharray="4 4"/>
-<text x="280.0" y="320.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">ruta física</text>
+<text x="176.0" y="317.5" fill="#f0efec" font-size="13.5" text-anchor="end" font-weight="400">Floats en bucles anidados</text>
+<path d="M190 292.0H438.0a4 4 0 0 1 4 4V308.0a4 4 0 0 1 -4 4H190Z" fill="#3987e5"/>
+<text x="450.0" y="306.5" fill="#f0efec" font-size="13" text-anchor="start" font-weight="600">×2,8</text>
+<path d="M190 314.0H537.0a4 4 0 0 1 4 4V330.0a4 4 0 0 1 -4 4H190Z" fill="#d95926"/>
+<text x="549.0" y="328.5" fill="#f0efec" font-size="13" text-anchor="start" font-weight="600">×3,9</text>
+<line x1="280.0" y1="96.0" x2="280.0" y2="346.0" stroke="#f0efec" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="280.0" y="382.0" fill="#c3c2b7" font-size="12" text-anchor="middle" font-weight="400">ruta física</text>
 </svg>

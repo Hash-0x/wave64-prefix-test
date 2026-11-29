@@ -12,7 +12,7 @@
 //   3. Nativa [WaveSize(64)] (opcional): solo si el adaptador la admite.
 //
 // Códigos de salida:
-//   0 = las rutas lógicas de 64 hilos (suma, divergencia, bucles anidados y floats con y sin divergencia) coinciden con la CPU (PASS)
+//   0 = las rutas lógicas de 64 hilos (suma, divergencia, bucles anidados y sus versiones con floats) coinciden con la CPU (PASS)
 //   1 = alguna ruta lógica de 64 hilos discrepa de la CPU (FAIL)
 //   2 = error de configuración (sin dispositivo, sin SM 6.0, shader no encontrado...)
 
@@ -862,7 +862,7 @@ struct FloatDivergence {
     std::vector<uint32_t> trips;
 };
 
-FloatDivergence SimulateFloatDivergence(const std::vector<uint32_t>& wave,
+FloatDivergence SimulateFloatDivergence(const std::vector<uint32_t>& wave, bool nested,
                                         std::vector<float> (*prefix)(const std::vector<float>&)) {
     const size_t n = wave.size();
     FloatDivergence d{std::vector<float>(n), std::vector<float>(n), std::vector<uint32_t>(n)};
@@ -893,8 +893,30 @@ FloatDivergence SimulateFloatDivergence(const std::vector<uint32_t>& wave,
             d.mn[j]  = lo;
         }
     }
-    while (std::count(active.begin(), active.end(), char{1}) > 0) {
-        const std::vector<float> sum = prefix(masked(active));
+    auto anyOf = [](const std::vector<char>& mask) { return std::count(mask.begin(), mask.end(), char{1}) > 0; };
+    while (anyOf(active)) {
+        std::vector<float> sum;
+        if (nested) {
+            std::vector<char> inner(n);
+            std::vector<uint32_t> laps(n);
+            float lo = INFINITY;
+            for (size_t j = 0; j < n; ++j) {
+                laps[j]  = (FloatBits(d.acc[j]) + wave[j] % kLogicalWave) & 3;
+                inner[j] = active[j] && laps[j] > 0;
+                if (active[j]) lo = std::min(lo, x[j]);
+            }
+            for (uint32_t lap = 1; anyOf(inner); ++lap) {
+                const std::vector<float> part = prefix(masked(inner));
+                for (size_t j = 0; j < n; ++j) {
+                    if (!inner[j]) continue;
+                    d.acc[j] += part[j];
+                    inner[j] = (FloatBits(d.acc[j]) & 7) != lap && lap < laps[j];
+                }
+            }
+            sum.assign(n, lo);
+        } else {
+            sum = prefix(masked(active));
+        }
         for (size_t j = 0; j < n; ++j) {
             if (!active[j]) continue;
             d.acc[j] += sum[j];
@@ -910,7 +932,8 @@ struct FloatDivergenceReport {
     LogicalReport groups64, groups256;
 };
 
-FloatDivergenceReport CheckFloatDivergence(const std::vector<Record>& rec, const std::vector<Record>& rec256,
+FloatDivergenceReport CheckFloatDivergence(const char* title, bool nested, const std::vector<Record>& rec,
+                                           const std::vector<Record>& rec256,
                                            const std::vector<Record>& physical) {
     FloatDivergenceReport r;
     size_t wide = 0, sameBits = 0, otherTrips = 0;
@@ -918,8 +941,8 @@ FloatDivergenceReport CheckFloatDivergence(const std::vector<Record>& rec, const
     std::vector<uint32_t> cpuBits(kNumElems);
     for (uint32_t g = 0; g < kNumGroups; ++g) {
         for (uint32_t i = 0; i < kLogicalWave; ++i) wave[i] = g * kLogicalWave + i;
-        const FloatDivergence tree = SimulateFloatDivergence(wave, TreePrefix);
-        const FloatDivergence seq  = SimulateFloatDivergence(wave, SequentialPrefix);
+        const FloatDivergence tree = SimulateFloatDivergence(wave, nested, TreePrefix);
+        const FloatDivergence seq  = SimulateFloatDivergence(wave, nested, SequentialPrefix);
         for (uint32_t i = 0; i < kLogicalWave; ++i) {
             const bool same = FloatBits(tree.acc[i]) == FloatBits(seq.acc[i]);
             cpuBits[wave[i]] = FloatBits(tree.acc[i]);
@@ -945,7 +968,7 @@ FloatDivergenceReport CheckFloatDivergence(const std::vector<Record>& rec, const
             check(rec256[wave[i]], r.groups256);
         }
     }
-    std::printf("\n=== Floats con divergencia ===\n");
+    std::printf("\n=== %s ===\n", title);
     std::printf("  Datos con redondeo: emulada igual bit a bit a la secuencial en %zu de %zu\n", sameBits, wide);
     std::printf("  Lanes que dan otro número de vueltas solo por el orden de suma: %zu de %zu\n", otherTrips, wide);
     if (physical.empty()) {
@@ -958,7 +981,7 @@ FloatDivergenceReport CheckFloatDivergence(const std::vector<Record>& rec, const
     for (auto& entry : waves) {
         std::sort(entry.second.begin(), entry.second.end(),
                   [&](uint32_t a, uint32_t b) { return physical[a].lane < physical[b].lane; });
-        const FloatDivergence seq = SimulateFloatDivergence(entry.second, SequentialPrefix);
+        const FloatDivergence seq = SimulateFloatDivergence(entry.second, nested, SequentialPrefix);
         for (size_t j = 0; j < entry.second.size(); ++j) {
             const uint32_t k = entry.second[j];
             same[entry.first.first % 2] += physical[k].value == FloatBits(seq.acc[j]);
@@ -1149,12 +1172,8 @@ int Run(int argc, char** argv) {
     const FloatRun floats    = AnalyzeFloats(runFile("float_logical64.cso", kNumGroups));
     const FloatRun floats256 = AnalyzeFloats(runFile("float_logical256.cso", kNumElems / 256));
     std::vector<Record> floatPhysical;
-    const std::vector<Record> floatDiv    = runFile("float_divergence_logical64.cso", kNumGroups);
-    const std::vector<Record> floatDiv256 = runFile("float_divergence_logical256.cso", kNumElems / 256);
-    std::vector<Record> floatDivPhysical;
     if (f.waveOps) {
-        floatPhysical    = runFile("float_wave.cso", kNumGroups);
-        floatDivPhysical = runFile("float_divergence_wave.cso", kNumGroups);
+        floatPhysical = runFile("float_wave.cso", kNumGroups);
     }
 
     // ---- Resultados
@@ -1180,7 +1199,14 @@ int Run(int argc, char** argv) {
 
     for (const auto& d : divs) PrintDivergence(d);
     PrintFloats(floats, floatPhysical);
-    const FloatDivergenceReport fdr = CheckFloatDivergence(floatDiv, floatDiv256, floatDivPhysical);
+    auto checkFloatDiv = [&](const char* title, const std::string& base, bool nested) {
+        return CheckFloatDivergence(
+            title, nested, runFile((base + "_logical64.cso").c_str(), kNumGroups),
+            runFile((base + "_logical256.cso").c_str(), kNumElems / 256),
+            f.waveOps ? runFile((base + "_wave.cso").c_str(), kNumGroups) : std::vector<Record>{});
+    };
+    const FloatDivergenceReport fdr = checkFloatDiv("Floats con divergencia", "float_divergence", false);
+    const FloatDivergenceReport fnr = checkFloatDiv("Floats en bucles anidados", "float_nested", true);
 
     std::printf("\n=== Veredicto ===\n");
     PrintVerdict("Ruta lógica de 64 hilos (groupshared + barreras)", lr);
@@ -1195,8 +1221,10 @@ int Run(int argc, char** argv) {
     PrintVerdict("Floats en 64 hilos lógicos, grupos de 256", floats256.report);
     PrintVerdict("Floats con divergencia en 64 hilos lógicos", fdr.groups64);
     PrintVerdict("Floats con divergencia en 64 hilos lógicos, grupos de 256", fdr.groups256);
+    PrintVerdict("Floats en bucles anidados en 64 hilos lógicos", fnr.groups64);
+    PrintVerdict("Floats en bucles anidados en 64 hilos lógicos, grupos de 256", fnr.groups256);
     mismatches += floats.report.mismatches + floats256.report.mismatches + fdr.groups64.mismatches +
-                  fdr.groups256.mismatches;
+                  fdr.groups256.mismatches + fnr.groups64.mismatches + fnr.groups256.mismatches;
     if (haveNative)
         std::printf("Comparación nativa [WaveSize(64)]: %s\n", nativePass ? "PASS" : "FAIL");
     else
@@ -1223,6 +1251,9 @@ int Run(int argc, char** argv) {
         add("floats con divergencia lógica64", "float_divergence_logical64.cso");
         add("floats con divergencia lógica64 en grupos de 256", "float_divergence_logical256.cso", kNumElems / 256);
         if (havePhysical) add("floats con divergencia física", "float_divergence_wave.cso");
+        add("floats anidados lógica64", "float_nested_logical64.cso");
+        add("floats anidados lógica64 en grupos de 256", "float_nested_logical256.cso", kNumElems / 256);
+        if (havePhysical) add("floats anidados física", "float_nested_wave.cso");
         RunBench(g, cases);
     }
 

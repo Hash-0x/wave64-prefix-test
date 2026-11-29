@@ -52,7 +52,8 @@ def prefix(t):
                'La ruta emulada sube de 0 a 63 y coincide con la CPU. La física sube de 0 a 31, vuelve a 0 en el índice 32 y termina en 31.', o)
 
 
-COST = [('Divergencia', 3.6, 4.7), ('Bucles anidados', 3.8, 6.4), ('Floats con divergencia', 3.2, 3.4)]
+COST = [('Divergencia', 3.6, 4.7), ('Bucles anidados', 3.8, 6.4), ('Floats con divergencia', 3.2, 3.4),
+        ('Floats en bucles anidados', 2.8, 3.9)]
 
 
 def cost(t):
@@ -79,7 +80,7 @@ def cost(t):
     o.append(line(X(1), T, X(1), B + 2, t['ink'], 1.5, '4 4'))
     o.append(text(X(1), B + 38, 'ruta física', t['sub'], 12, 'middle'))
     return svg(W, H, 'Coste de emular wave64 frente a la ruta física',
-               'Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Floats con divergencia: 3,2 y 3,4.', o)
+               'Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9.', o)
 
 
 # Prueba, grupos de 64, grupos de 256, errores detectados en la GPU, coste frente a la física
@@ -89,7 +90,9 @@ TESTS = [
     ('Bucles anidados', True, True, (14, 17), '×3,8 · ×6,4'),
     ('Floats', True, True, (8, 11), 'sin base comparable'),
     ('Floats con divergencia', True, True, (17, 21), '×3,2 · ×3,4'),
-    ('Floats en bucles anidados', False, False, (), ''),
+    ('Floats en bucles anidados', True, True, (22, 26), '×2,8 · ×3,9'),
+    ('return en bucles y tres niveles', False, False, (), ''),
+    ('NaN, infinitos y denormales', False, False, (), ''),
 ]
 
 
@@ -130,7 +133,7 @@ def progress(t):
         o.append(text(cols[4] - 9, m + 4.5, price or '—', t['ink'] if price else t['sub'], 13))
     o.append(line(0, H - 12, W, H - 12, t['grid']))
     return svg(W, H, 'Qué está probado',
-               f'{passed} pruebas ejecutadas en PASS y {errors} errores detectados. Faltan los floats en bucles anidados.', o)
+               f'{passed} pruebas ejecutadas en PASS y {errors} errores detectados. Faltan return en bucles y tres niveles, y NaN, infinitos y denormales.', o)
 
 
 for name, t in THEMES.items():

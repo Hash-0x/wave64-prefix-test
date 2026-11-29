@@ -107,6 +107,15 @@ def float_exclusive(controls, returned):
 
 FLOATS_ALL = FLOATS + float_exclusive(FLOAT_COMMON, swap('uint4(asuint(gsScan[gi])', 'uint4(asuint(gsScan[gi] - x)'))
 FLOAT_DIV_ALL = FLOAT_DIV + float_exclusive(FLOAT_COMMON, swap('return gsScan[gi];', 'return gsScan[gi] - x;'))
+# La suma del bucle externo no existe en NESTED, y «any: tras leer» deja de ser redundante.
+FLOAT_NESTED_ALL = [c for c in FLOAT_DIV_ALL if c[0] != 'suma del bucle sin predicado'] + [
+    ('any: sin barrera tras leer', [drop('any: tras leer')]),
+    ('suma interna sin predicado', [swap('inner ? x : 0.0', 'x')]),
+    ('el bucle interno ignora la máscara externa', [swap('= active && laps > 0', '= laps > 0')]),
+    ('sin salida interna', [swap('(asuint(acc) & 7) != j + 1 && j + 1 < laps', 'j + 1 < laps')]),
+    ('el mínimo posterior cuenta inactivas', [swap('EmuActiveMin(wave, lane, x, active)', 'EmuActiveMin(wave, lane, x, true)')]),
+    ('sin mínimo posterior', [swap('= EmuActiveMin(wave, lane, x, active)', '= 0.0')]),
+]
 
 # No se incluye salir del bucle por onda individual: deja hilos sin llegar a las
 # barreras y puede colgar la GPU.
@@ -137,6 +146,10 @@ TESTS = [
      FLOAT_DIV_ALL, FLOAT_DIV_REDUNDANT),
     ('float_divergence_logical256', 'Floats con divergencia en 64 hilos lógicos, grupos de 256',
      'float_divergence.hlsl', G256, FLOAT_DIV_ALL + FLOAT_DIV_256 + FLOAT_256, FLOAT_DIV_REDUNDANT),
+    ('float_nested_logical64', 'Floats en bucles anidados en 64 hilos lógicos', 'float_divergence.hlsl', N,
+     FLOAT_NESTED_ALL, []),
+    ('float_nested_logical256', 'Floats en bucles anidados en 64 hilos lógicos, grupos de 256',
+     'float_divergence.hlsl', N + G256, FLOAT_NESTED_ALL + FLOAT_DIV_256 + FLOAT_256, []),
 ]
 
 

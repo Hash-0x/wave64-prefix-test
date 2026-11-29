@@ -32,7 +32,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/progress-dark.svg">
-  <img alt="10 de 10 pruebas ejecutadas en PASS y 122 de 122 errores detectados por la GPU. Faltan los floats en bucles anidados" src="assets/progress-light.svg" width="880">
+  <img alt="12 de 12 pruebas ejecutadas en PASS y 170 de 170 errores detectados por la GPU. Faltan return en bucles y tres niveles, y NaN, infinitos y denormales" src="assets/progress-light.svg" width="880">
 </picture>
 
 <details>
@@ -45,10 +45,11 @@
 | Bucles anidados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,8 / ×6,4 |
 | Floats: suma, mínimo, máximo, punto fijo | 64 / 256 | ✅ 100/100 | ✅ 3/3 | sin base comparable |
 | Floats con divergencia | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,2 / ×3,4 |
+| Floats en bucles anidados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×2,8 / ×3,9 |
 
 ✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. WARP es el adaptador por
 software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
-de 64 y la segunda de 256. Uno de los 122 errores solo se detecta el 90 % de las veces
+de 64 y la segunda de 256. Uno de los 170 errores solo se detecta el 90 % de las veces
 (ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
 ejecutado en la GPU.
 
@@ -82,8 +83,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** floats en bucles anidados
-- [ ] `return` dentro de bucles y tres niveles de bucle
+- [ ] **Siguiente:** `return` dentro de bucles y tres niveles de bucle
 - [ ] NaN, infinitos, denormales y `min16float`
 - [ ] Base comparable para el coste de los floats
 
@@ -148,7 +148,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
 
 | Código | Significado |
 |---|---|
-| 0 | Las rutas lógicas (suma, y divergencia, bucles anidados, floats y floats con divergencia en grupos de 64 y 256) coinciden con la CPU en los 1 048 576 valores de cada una (PASS) |
+| 0 | Las rutas lógicas (suma, divergencia, bucles anidados, floats, floats con divergencia y floats en bucles anidados, en grupos de 64 y 256) coinciden con la CPU en los 1 048 576 valores de cada una (PASS) |
 | 1 | Alguna ruta lógica discrepa de la CPU (FAIL) |
 | 2 | Error de configuración: sin dispositivo, sin SM 6.0, shader no encontrado, etc. |
 
@@ -195,7 +195,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/cost-dark.svg">
-  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Floats con divergencia: 3,2 y 3,4" src="assets/cost-light.svg" width="880">
+  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9" src="assets/cost-light.svg" width="880">
 </picture>
 
 > [!NOTE]
@@ -271,6 +271,9 @@ Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
 | Floats con divergencia, grupos de 64 | 107,4–107,7 | x3,2 |
 | Floats con divergencia, grupos de 256 | 116,3–116,6 | x3,4 |
 | Floats con divergencia, física (ondas de 32) | 33,8–33,9 | x1 |
+| Floats en bucles anidados, grupos de 64 | 203,0–203,4 | x2,8 |
+| Floats en bucles anidados, grupos de 256 | 283,3–283,9 | x3,9 |
+| Floats en bucles anidados, física (ondas de 32) | 73,0–73,2 | x1 |
 
 - `float_wave.cso` solo calcula la suma, así que no sirve de base para `floats.hlsl`.
 - La física de divergencia calcula otro resultado y no escribe el mínimo: la
@@ -307,6 +310,7 @@ Con divergencia, el orden de suma también cambia el flujo: 35 084 de 524 288 la
 con redondeo dan otro número de vueltas si se suma en árbol en vez de en secuencia.
 La emulada iguala a la secuencial en 195 985 (37 %), y la física de la RTX 4070
 SUPER a su propia referencia secuencial en 249 371 (48 %; WARP, 100 %).
+Con bucles anidados son 36 889 lanes, 167 689 (32 %) y 218 309 (42 %; WARP, 100 %).
 
 > [!WARNING]
 > **Qué no cubre.** No cubre más de dos niveles de bucle, `return` dentro de bucles, NaN, infinitos,
@@ -331,6 +335,7 @@ SUPER a su propia referencia secuencial en 249 371 (48 %; WARP, 100 %).
 | Divergencia física | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | El programa original con la onda del driver. Valida la referencia de CPU contra hardware. | No (diagnóstico) |
 | Floats | `float_logical64.cso` y `float_logical256.cso` (cs_6_0) | Suma exclusiva, mínimo y máximo de floats, y la suma en punto fijo. `float_wave.cso` es `WavePrefixSum` física. | **Sí** |
 | Floats con divergencia | `float_divergence_logical64.cso` y `float_divergence_logical256.cso` | Sumas y mínimos de floats dentro de ramas y de un bucle cuya salida depende de los últimos bits. `float_divergence_wave.cso` es la versión física. | **Sí** |
+| Floats en bucles anidados | `float_nested_logical64.cso` y `float_nested_logical256.cso` (`-D NESTED=1`) | Un bucle de floats dentro de otro; las vueltas y la salida del interno dependen de los bits del resultado. `float_nested_wave.cso` es la versión física. | **Sí** |
 
 Datos de entrada (16 384 grupos de 64; la tabla de salida muestra los dos primeros):
 
@@ -346,21 +351,21 @@ física y recalcula la suma en ese orden.
 <details>
 <summary><b>Sensibilidad: ¿detecta barreras que faltan?</b></summary>
 
-`tests/controls.py` rompe los shaders de 122 formas y comprueba que la prueba da FAIL.
-Tarda unos 5 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
+`tests/controls.py` rompe los shaders de 170 formas y comprueba que la prueba da FAIL.
+Tarda menos de 10 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
 
 ```powershell
 python tests/controls.py                                 # todos
-python tests/controls.py --reps 1                        # rápido, menos de un minuto
+python tests/controls.py --reps 1                        # rápido, alrededor de un minuto
 python tests/controls.py --only "float_" --adapter 1     # un subconjunto, en WARP
 ```
 
 Devuelve 0 si no hay ningún control sin detectar, 1 si lo hay o falla un shader original,
-y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 36 de los 122.
+y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 48 de los 170.
 
-**Resultado en la RTX 4070 SUPER:** los 122 se detectan. 121 fallaron en todas las
+**Resultado en la RTX 4070 SUPER:** los 170 se detectan. 169 fallaron en todas las
 ejecuciones; quitar «any: tras limpiar» en `float_divergence_logical256` es una carrera
-que aparece el 90 % de las veces (90 de 100). Con `--reps 1` puede salir como MAL una de
+que aparece el 90 % de las veces (90 de 100; en tandas de 10, entre 7 y 10). Con `--reps 1` puede salir como MAL una de
 cada diez veces.
 
 El resto de la sección resume las medidas hechas a mano antes de automatizarlas.
