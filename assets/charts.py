@@ -35,7 +35,12 @@ EN = {
     'Floats': 'Floats',
     'Floats con divergencia': 'Floats with divergence',
     'Floats en bucles anidados': 'Floats in nested loops',
-    'NaN, infinitos y denormales': 'NaN, infinities and denormals',
+    'Casos especiales': 'Special cases',
+    'Especiales, denormales conservados': 'Specials, denormals preserved',
+    'Especiales, denormales a cero': 'Specials, denormals flushed',
+    'Especiales, float16_t': 'Specials, float16_t',
+    'Especiales con divergencia': 'Specials with divergence',
+    'sin medir': 'not measured',
     'Suma exclusiva de enteros': 'Exclusive sum of integers',
     'Qué está probado': 'What has been tested',
     '29 de noviembre de 2026 · RTX 4070 SUPER y WARP': 'November 29, 2026 · RTX 4070 SUPER and WARP',
@@ -112,7 +117,7 @@ def prefix(t):
 
 COST = [('Divergencia', 3.6, 4.7), ('Bucles anidados', 3.8, 6.4), ('Tres niveles con return', 4.6, 8.7),
         ('Floats con divergencia', 3.2, 3.4),
-        ('Floats en bucles anidados', 2.8, 3.9)]
+        ('Floats en bucles anidados', 2.8, 3.9), ('Casos especiales', 1.3, 1.2)]
 
 
 def cost(t):
@@ -151,7 +156,10 @@ TESTS = [
     ('Floats', True, True, (8, 11), 'sin base comparable'),
     ('Floats con divergencia', True, True, (17, 21), '×3,2 · ×3,4'),
     ('Floats en bucles anidados', True, True, (22, 26), '×2,8 · ×3,9'),
-    ('NaN, infinitos y denormales', False, False, (), ''),
+    ('Especiales, denormales conservados', True, True, (9, 12), '×1,3 · ×1,2'),
+    ('Especiales, denormales a cero', True, True, (10, 13), 'sin medir'),
+    ('Especiales, float16_t', True, True, (9, 12), 'sin medir'),
+    ('Especiales con divergencia', False, False, (), ''),
 ]
 
 

@@ -35,6 +35,11 @@ def drop(tag):
     return (rf'(?m)^.*(?:WithGroupSync|SYNC)\(\);\s*// {re.escape(tag)}.*\n', '')
 
 
+def flag(old, new):
+    """Cambia una opción de dxc en vez del texto."""
+    return ('flag', old, new)
+
+
 def swap(old, new):
     return (re.escape(old), new.replace('\\', r'\\'))
 
@@ -129,6 +134,35 @@ FLOAT_NESTED_ALL = [c for c in FLOAT_DIV_ALL if c[0] != 'suma del bucle sin pred
     ('sin mínimo posterior', [swap('= EmuActiveMin(wave, lane, x, active)', '= 0.0')]),
 ]
 
+SPECIALS = [
+    ('sin barrera inicial', [drop('inicial')]),
+    ('sin barrera semilla', [drop('semilla')]),
+    ('sin barrera tras leer', [drop('tras leer')]),
+    ('sin barrera tras escribir', [drop('tras escribir')]),
+    ('los NaN votan en mínimo y máximo', [swap('if ((bits & ~SIGN_BIT) <= INF_BITS)', 'if (true)')]),
+    ('inclusiva menos propio', [swap('(lane > 0) ? FromBits(gsVal[gi - 1]) : (real)0.0', 'FromBits(bits)'),
+                                swap('SumBits(gsScan[gi])', 'SumBits((real)(gsScan[gi] - FromBits(bits)))')]),
+    ('sin el último paso', [swap('offset < LOGICAL_WAVE;', 'offset < 32;')]),
+    ('orden de floats sin signo', [swap('(vote & SIGN_BIT) ? (~vote & ALL_BITS) : (vote | SIGN_BIT)', 'vote')]),
+]
+SPECIALS_256 = [
+    ('ondas mezcladas en la suma', [swap('lane >= offset', 'gi >= offset')]),
+    ('ondas mezcladas en el mínimo', [swap('gsMin[wave]', 'gsMin[0]')]),
+    ('la exclusiva cruza de onda', [swap('(lane > 0) ? FromBits', '(gi > 0) ? FromBits')]),
+]
+PRESERVE = SPECIALS + [('compilado con denormales a cero', [flag('preserve', 'ftz')])]
+FTZ = SPECIALS + [
+    ('compilado con denormales conservados', [flag('ftz', 'preserve')]),
+    ('el mínimo y el máximo conservan denormales', [swap('vote = bits & SIGN_BIT', 'vote = bits')]),
+]
+HALF = SPECIALS + [
+    ('suma en 32 bits y redondea al final', [
+        swap('groupshared real gsScan', 'groupshared float gsScan'),
+        swap('FromBits(gsVal[gi - 1]) : (real)0.0', '(float)FromBits(gsVal[gi - 1]) : 0.0f'),
+        swap('precise const real sum = add ? (real)(', 'precise const float sum = add ? ('),
+        swap('SumBits(gsScan[gi])', 'SumBits((real)gsScan[gi])')]),
+]
+
 # No se incluye salir del bucle por onda individual: deja hilos sin llegar a las
 # barreras y puede colgar la GPU.
 PREFIX = [
@@ -142,6 +176,7 @@ PREFIX = [
 G256 = ['-D', 'GROUP_SIZE=256']
 N = ['-D', 'NESTED=1']
 D = ['-D', 'DEEP=1']
+T62 = ['-T', 'cs_6_2']
 # .cso, título del veredicto, fuente, opciones de dxc, controles, controles redundantes
 TESTS = [
     ('prefix_logical64', 'Ruta lógica de 64 hilos (groupshared + barreras)', 'prefix_logical64.hlsl', [], PREFIX, []),
@@ -166,6 +201,18 @@ TESTS = [
      FLOAT_NESTED_ALL, []),
     ('float_nested_logical256', 'Floats en bucles anidados en 64 hilos lógicos, grupos de 256',
      'float_divergence.hlsl', N + G256, FLOAT_NESTED_ALL + FLOAT_DIV_256 + FLOAT_256, []),
+    ('special_preserve_logical64', 'Casos especiales, denormales conservados en 64 hilos lógicos', 'specials.hlsl',
+     T62 + ['-denorm', 'preserve'], PRESERVE, []),
+    ('special_preserve_logical256', 'Casos especiales, denormales conservados en 64 hilos lógicos, grupos de 256',
+     'specials.hlsl', T62 + ['-denorm', 'preserve'] + G256, PRESERVE + SPECIALS_256, []),
+    ('special_ftz_logical64', 'Casos especiales, denormales a cero en 64 hilos lógicos', 'specials.hlsl',
+     T62 + ['-denorm', 'ftz', '-D', 'FTZ=1'], FTZ, []),
+    ('special_ftz_logical256', 'Casos especiales, denormales a cero en 64 hilos lógicos, grupos de 256',
+     'specials.hlsl', T62 + ['-denorm', 'ftz', '-D', 'FTZ=1'] + G256, FTZ + SPECIALS_256, []),
+    ('half_logical64', 'Casos especiales, float16_t en 64 hilos lógicos', 'specials.hlsl',
+     T62 + ['-enable-16bit-types', '-D', 'HALF=1'], HALF, []),
+    ('half_logical256', 'Casos especiales, float16_t en 64 hilos lógicos, grupos de 256', 'specials.hlsl',
+     T62 + ['-enable-16bit-types', '-D', 'HALF=1'] + G256, HALF + SPECIALS_256, []),
 ]
 
 
@@ -179,13 +226,20 @@ def find_dxc():
 
 def compile_mutant(dxc, source, flags, edits, cso):
     text = (SHADERS / source).read_text(encoding='utf-8')
-    for pattern, new in edits:
-        text, count = re.subn(pattern, new, text)
+    for edit in edits:
+        if edit[0] == 'flag':
+            count = flags.count(edit[1])
+            flags = [edit[2] if f == edit[1] else f for f in flags]
+            pattern = edit[1]
+        else:
+            pattern, new = edit
+            text, count = re.subn(pattern, new, text)
         if count == 0:
             raise SetupError(f'{source}: un cambio ya no se aplica (patrón {pattern!r}).')
     hlsl = cso.with_suffix('.hlsl')
     hlsl.write_text(text, encoding='utf-8')
-    r = subprocess.run([dxc, '-T', 'cs_6_0', '-E', 'main', '-HV', '2021', '-I', str(SHADERS), *flags,
+    profile = [] if '-T' in flags else ['-T', 'cs_6_0']
+    r = subprocess.run([dxc, *profile, '-E', 'main', '-HV', '2021', '-I', str(SHADERS), *flags,
                         '-Fo', str(cso), str(hlsl)], capture_output=True, text=True, errors='replace')
     if r.returncode != 0:
         raise SetupError(f'{source} no compila:\n{r.stderr}')

@@ -40,7 +40,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/progress-en-dark.svg">
-  <img alt="14 of 14 tests run are PASS and the GPU detects 211 of 211 errors. NaN, infinities and denormals are missing" src="assets/progress-en-light.svg" width="880">
+  <img alt="20 of 20 tests run are PASS and the GPU detects 276 of 276 errors. Special cases with divergence are missing" src="assets/progress-en-light.svg" width="880">
 </picture>
 
 <details>
@@ -55,10 +55,13 @@
 | Floats: sum, minimum, maximum, fixed point | 64 / 256 | ✅ 100/100 | ✅ 3/3 | no comparable baseline |
 | Floats with divergence | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3.2 / ×3.4 |
 | Floats in nested loops | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×2.8 / ×3.9 |
+| NaN, infinities and ±0, denormals preserved | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.3 / ×1.2 |
+| The same, denormals flushed to zero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | not measured |
+| The same, in `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | not measured |
 
 ✅ counts runs with PASS, on driver 32.0.16.2124. WARP is Microsoft's software adapter.
 Under "Errors detected" and "Cost", the first figure is for groups of 64 and the second for
-groups of 256. One of the 211 errors is only detected 90% of the time (see "Sensitivity").
+groups of 256. One of the 276 errors is only detected 90% of the time (see "Sensitivity").
 Leaving the loop per individual wave is not counted: it has not been run on the GPU.
 
 </details>
@@ -68,7 +71,10 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 - With integers, the emulation is bit-for-bit identical in everything tested.
 - With float sums it is deterministic and accurate, but it cannot be guaranteed to give the
   same bits as the original hardware.
-- Divergence is what is expensive, especially nested loops in groups of 256.
+- Divergence is what is expensive, especially nested loops in groups of 256. Without
+  divergence, emulating sum, minimum and maximum of floats costs only ×1.2–×1.3.
+- With NaN, infinities and denormals, the translation reproduces fixed semantics, but HLSL
+  leaves several cases open and adapters differ (see "What a PASS proves").
 - These are synthetic programs: they support the idea that the hard part is wave operations
   and synchronization, but they do not prove it.
 
@@ -91,8 +97,9 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** NaN, infinities, denormals and `min16float`
-- [ ] Comparable baseline for the cost of floats
+- [ ] **Next:** NaN, infinities and denormals inside branches and loops
+- [ ] Cost with denormals flushed and in `float16_t`
+- [ ] Why `WaveActiveMin` does not always ignore NaN in `float16_t`
 
 </td>
 <td>
@@ -155,7 +162,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
 
 | Code | Meaning |
 |---|---|
-| 0 | The logical paths (sum, divergence, nested loops, three levels with `return`, floats, floats with divergence and floats in nested loops, in groups of 64 and 256) match the CPU in all 1,048,576 values of each one (PASS) |
+| 0 | The logical paths (sum, divergence, nested loops, three levels with `return`, floats, floats with divergence, floats in nested loops and special cases, in groups of 64 and 256) match the CPU in all 1,048,576 values of each one (PASS) |
 | 1 | Some logical path differs from the CPU (FAIL) |
 | 2 | Setup error: no device, no SM 6.0, shader not found, etc. |
 
@@ -167,6 +174,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
 - Windows 10 (1803 or later) or Windows 11, with a GPU and driver that support D3D12 and Shader Model 6.0.
 - Visual Studio 2022 Build Tools with the **Desktop development with C++** workload. It includes MSVC, the Windows SDK (which brings `dxc.exe` and `dxil.dll`) and "C++ CMake tools for Windows".
 - The native path also needs the D3D12 runtime and the driver to support SM 6.6. Otherwise it is reported as OMITIDA (skipped) and the main test runs anyway.
+- The special cases need SM 6.2 and, for `float16_t`, an adapter that supports it. Otherwise they are reported as OMITIDOS (skipped).
 
 </details>
 
@@ -202,7 +210,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/cost-en-dark.svg">
-  <img alt="Cost vs. the physical path. Divergence: 3.6 with groups of 64 and 4.7 with 256. Nested loops: 3.8 and 6.4. Three levels with return: 4.6 and 8.7. Floats with divergence: 3.2 and 3.4. Floats in nested loops: 2.8 and 3.9" src="assets/cost-en-light.svg" width="880">
+  <img alt="Cost vs. the physical path. Divergence: 3.6 with groups of 64 and 4.7 with 256. Nested loops: 3.8 and 6.4. Three levels with return: 4.6 and 8.7. Floats with divergence: 3.2 and 3.4. Floats in nested loops: 2.8 and 3.9. Special cases: 1.3 and 1.2" src="assets/cost-en-light.svg" width="880">
 </picture>
 
 > [!NOTE]
@@ -289,7 +297,16 @@ Median per dispatch of 1,048,576 threads, over 5 runs:
 | Floats in nested loops, groups of 256 | 283.3–283.9 | x3.9 |
 | Floats in nested loops, physical (32-lane waves) | 73.0–73.2 | x1 |
 
-- `float_wave.cso` only computes the sum, so it is no baseline for `floats.hlsl`.
+- `float_wave.cso` only computes the sum, so it is no baseline for `floats.hlsl`. The
+  comparable baseline is the one for the special cases, where the physical path does the
+  same work:
+
+| Path | us per dispatch | vs. physical |
+|---|---|---|
+| Special cases, groups of 64 | 19.4–19.5 | x1.27 |
+| Special cases, groups of 256 | 18.8–18.9 | x1.23 |
+| Special cases, physical (32-lane waves) | 15.2–15.4 | x1 |
+
 - The physical divergence path computes a different result and does not write the minimum:
   the comparison is indicative.
 
@@ -332,9 +349,23 @@ sequence. The emulated sum equals the sequential one in 195,985 (37%), and the p
 of the RTX 4070 SUPER equals its own sequential reference in 249,371 (48%; WARP, 100%).
 With nested loops the figures are 36,889 lanes, 167,689 (32%) and 218,309 (42%; WARP, 100%).
 
+The special-case test covers NaN, infinities, signed zeros and denormals, also in
+`float16_t`. HLSL leaves several points open, so what the physical wave does was measured:
+
+| Case | RTX 4070 SUPER | WARP | The translation |
+|---|---|---|---|
+| NaN in `WaveActiveMin`/`Max`, `float` | ignores them (100%) | ignores them (100%) | ignores them |
+| NaN in `WaveActiveMin`/`Max`, `float16_t` | ignores them 96–97% of the time | ignores them (100%) | ignores them |
+| Denormals flushed: also in minimum and maximum? | yes (100%) | yes | yes |
+| Sign of the minimum of +0 and −0, `float` | −0 (100%) | depends on order (56%) | −0 |
+| Actual precision of `min16float` | 16 bits (365,804 of 365,804) | 16 bits (same) | not applicable |
+
+A first version did not flush denormals in the minimum and gave PASS, because the reference
+had the same mistake; the comparison with the physical wave revealed it.
+
 > [!WARNING]
-> **What it does not cover.** It does not cover more than three loop levels, NaN, infinities,
-> denormals, `min16float` or equivalence with a real console. It assumes the logical wave is
+> **What it does not cover.** It does not cover more than three loop levels, special cases
+> inside divergent flow or equivalence with a real console. It assumes the logical wave is
 > `SV_GroupIndex / 64` and the lane `SV_GroupIndex % 64`; HLSL does not guarantee that the
 > original hardware distributes threads that way.
 
@@ -356,6 +387,7 @@ With nested loops the figures are 36,889 lanes, 167,689 (32%) and 218,309 (42%; 
 | Physical divergence | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | The original program with the driver's wave. Validates the CPU reference against hardware. | No (diagnostic) |
 | Floats | `float_logical64.cso` and `float_logical256.cso` (cs_6_0) | Exclusive sum, minimum and maximum of floats, and the sum in fixed point. `float_wave.cso` is the physical `WavePrefixSum`. | **Yes** |
 | Floats with divergence | `float_divergence_logical64.cso` and `float_divergence_logical256.cso` | Float sums and minimums inside branches and a loop whose exit depends on the last bits. `float_divergence_wave.cso` is the physical version. | **Yes** |
+| Special cases | `special_preserve_*`, `special_ftz_*` and `half_*` (cs_6_2) | NaN, infinities, ±0 and denormals, with `-denorm preserve`, `-denorm ftz` and `float16_t`. The `_wave` versions are the physical ones; `min16_logical64.cso` measures the precision of `min16float`. | **Yes** |
 | Floats in nested loops | `float_nested_logical64.cso` and `float_nested_logical256.cso` (`-D NESTED=1`) | A float loop inside another; the iterations and exit of the inner one depend on the bits of the result. `float_nested_wave.cso` is the physical version. | **Yes** |
 
 Input data (16,384 groups of 64; the output table shows the first two):
@@ -372,19 +404,19 @@ the sum in that order.
 <details>
 <summary><b>Sensitivity: does it detect missing barriers?</b></summary>
 
-`tests/controls.py` breaks the shaders in 211 ways and checks that the test gives FAIL. It
-takes about 10 minutes with 10 runs per control, and needs Python and `build.bat`:
+`tests/controls.py` breaks the shaders in 276 ways and checks that the test gives FAIL. It
+takes about 15 minutes with 10 runs per control, and needs Python and `build.bat`:
 
 ```powershell
 python tests/controls.py                                 # all of them
-python tests/controls.py --reps 1                        # quick, about a minute
+python tests/controls.py --reps 1                        # quick, a couple of minutes
 python tests/controls.py --only "float_" --adapter 1     # a subset, on WARP
 ```
 
 It returns 0 if no control goes undetected, 1 if one does or an original shader fails, and 2
-if something cannot run. On WARP it returns 1: it misses 56 of the 211.
+if something cannot run. On WARP it returns 1: it misses 74 of the 276.
 
-**Result on the RTX 4070 SUPER:** all 211 are detected. 210 failed in every run; removing
+**Result on the RTX 4070 SUPER:** all 276 are detected. 275 failed in every run; removing
 "any: tras limpiar" (after clearing) in `float_divergence_logical256` is a race that shows up
 90% of the time (90 out of 100; in batches of 10, between 7 and 10). With `--reps 1` it may
 show as MAL (bad) one time in ten.
@@ -476,6 +508,7 @@ wave64-prefix-test/
     ├── common.hlsli              shared data, masks and group size
     ├── floats.hlsl               sum, minimum and maximum of floats
     ├── float_divergence.hlsl     the same inside branches and loops
+    ├── specials.hlsl             NaN, infinities, denormals and 16 bits
     └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
                                   path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
 ```

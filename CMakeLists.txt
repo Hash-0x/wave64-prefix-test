@@ -71,6 +71,17 @@ add_cs_shader(float_nested_wave       shaders/float_divergence.hlsl cs_6_0 -D NE
 add_cs_shader(deep_logical64  shaders/divergence.hlsl cs_6_0 -D DEEP=1)
 add_cs_shader(deep_logical256 shaders/divergence.hlsl cs_6_0 -D DEEP=1 -D GROUP_SIZE=256)
 add_cs_shader(deep_wave       shaders/divergence.hlsl cs_6_0 -D DEEP=1 -D PHYSICAL=1)
+# NaN, infinitos, denormales y 16 bits.
+add_cs_shader(special_preserve_logical64 shaders/specials.hlsl cs_6_2 -denorm preserve)
+add_cs_shader(special_preserve_logical256 shaders/specials.hlsl cs_6_2 -denorm preserve -D GROUP_SIZE=256)
+add_cs_shader(special_preserve_wave shaders/specials.hlsl cs_6_2 -denorm preserve -D PHYSICAL=1)
+add_cs_shader(special_ftz_logical64 shaders/specials.hlsl cs_6_2 -denorm ftz -D FTZ=1)
+add_cs_shader(special_ftz_logical256 shaders/specials.hlsl cs_6_2 -denorm ftz -D FTZ=1 -D GROUP_SIZE=256)
+add_cs_shader(special_ftz_wave shaders/specials.hlsl cs_6_2 -denorm ftz -D FTZ=1 -D PHYSICAL=1)
+add_cs_shader(half_logical64 shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1)
+add_cs_shader(half_logical256 shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D GROUP_SIZE=256)
+add_cs_shader(half_wave shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D PHYSICAL=1)
+add_cs_shader(min16_logical64 shaders/specials.hlsl cs_6_0 -D HALF=1 -D MINPREC=1)
 # Ruta 1 (diagnóstico): WavePrefixSum con la onda física por defecto.
 add_cs_shader(prefix_wave_default  shaders/prefix_wave.hlsl      cs_6_0)
 # Ruta 3 (opcional): [WaveSize(64)] nativo, requiere Shader Model 6.6.

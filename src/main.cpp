@@ -12,7 +12,7 @@
 //   3. Nativa [WaveSize(64)] (opcional): solo si el adaptador la admite.
 //
 // Códigos de salida:
-//   0 = las rutas lógicas de 64 hilos (suma, divergencia, bucles anidados, return y sus versiones con floats) coinciden con la CPU (PASS)
+//   0 = las rutas lógicas de 64 hilos (suma, divergencia, bucles anidados, return, floats y casos especiales) coinciden con la CPU (PASS)
 //   1 = alguna ruta lógica de 64 hilos discrepa de la CPU (FAIL)
 //   2 = error de configuración (sin dispositivo, sin SM 6.0, shader no encontrado...)
 
@@ -170,6 +170,8 @@ struct Features {
     UINT laneMax    = 0;
     UINT highestSM  = 0;  // 0x60 = 6.0 ... 0x66 = 6.6; 0 = sin DXIL
     bool waveSize64 = false;
+    bool native16   = false;  // float16_t
+    UINT minPrecision = 0;
 };
 
 void CreateDevice(Gpu& g, int requestedIndex) {
@@ -226,6 +228,13 @@ Features QueryFeatures(ID3D12Device* dev) {
             break;
         }
     }
+
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 o4{};
+    if (SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &o4, sizeof(o4))))
+        f.native16 = (o4.Native16BitShaderOpsSupported != FALSE);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS o0{};
+    if (SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &o0, sizeof(o0))))
+        f.minPrecision = static_cast<UINT>(o0.MinPrecisionSupport);
 
     f.waveSize64 = f.waveOps && f.highestSM >= 0x66 && f.laneMin <= kLogicalWave &&
                    kLogicalWave <= f.laneMax;
@@ -1030,6 +1039,169 @@ FloatDivergenceReport CheckFloatDivergence(const char* title, bool nested, const
     return r;
 }
 
+// -------------------------------------------------------- casos especiales
+
+float HalfToFloat(uint32_t h) {
+    const int      exponent = (h >> 10) & 31;
+    const uint32_t mantissa = h & 0x3FF;
+    if (exponent == 31) return BitsToFloat(((h & 0x8000u) << 16) | 0x7F800000u | (mantissa << 13));
+    const float f = exponent == 0 ? std::ldexp(static_cast<float>(mantissa), -24)
+                                  : std::ldexp(static_cast<float>(1024 + mantissa), exponent - 25);
+    return (h & 0x8000) ? -f : f;
+}
+
+// Redondeo al par más cercano, con denormales.
+uint32_t FloatToHalf(float f) {
+    const uint32_t sign = (FloatBits(f) >> 16) & 0x8000;
+    const float    a    = std::fabs(f);
+    if (a != a) return sign | 0x7E00;
+    if (a >= 65520.0f) return sign | 0x7C00;
+    if (a < std::ldexp(1.0f, -14)) return sign | static_cast<uint32_t>(std::nearbyint(std::ldexp(a, 24)));
+    const int e = std::ilogb(a);
+    return sign | ((static_cast<uint32_t>(e + 15) << 10) +
+                   static_cast<uint32_t>(std::nearbyint(std::ldexp(a, 10 - e))) - 1024);
+}
+
+uint32_t FlushDenormal(uint32_t u) { return (u & 0x7F800000u) ? u : (u & 0x80000000u); }
+uint32_t AddPreserve(uint32_t a, uint32_t b) { return FloatBits(BitsToFloat(a) + BitsToFloat(b)); }
+uint32_t AddFlush(uint32_t a, uint32_t b) {
+    return FlushDenormal(AddPreserve(FlushDenormal(a), FlushDenormal(b)));
+}
+uint32_t AddHalf(uint32_t a, uint32_t b) { return FloatToHalf(HalfToFloat(a) + HalfToFloat(b)); }
+
+// Debe coincidir con MakeSpecial en specials.hlsl.
+uint32_t MakeSpecial(uint32_t idx, bool half) {
+    const uint32_t h = Hash(idx), group = idx / kLogicalWave, lane = idx % kLogicalWave;
+    const uint32_t p = Hash(group ^ 0x5bd1e995u) & 63, q = (p + 17) & 63;
+    const uint32_t signBit = half ? 0x8000u : 0x80000000u, inf = half ? 0x7C00u : 0x7F800000u;
+    const uint32_t sign = (half ? h >> 16 : h) & signBit;
+    const uint32_t normal = half ? sign | ((10 + ((h >> 10) & 7)) << 10) | (h & 0x3FF)
+                                 : FloatBits(static_cast<float>(static_cast<int32_t>(h & 0xFFFF) - 32768) / 1024.0f);
+    const uint32_t nan = sign | inf | 1 | (h & (half ? 0x3FFu : 0x7FFFFFu));
+    switch (group % 8) {
+        case 0:  return sign | (h & (half ? 0x3FFu : 0x1FFFFu));
+        case 1:  return sign | (h & (half ? 0x7FFu : 0xFFFFFFu));
+        case 2:  return lane == p ? inf : normal;
+        case 3:  return lane == p ? inf : lane == q ? (inf | signBit) : normal;
+        case 4:  return lane == p ? nan : normal;
+        case 5:  return sign;
+        case 6:  return lane == p ? nan : lane == q ? inf : normal;
+        default: return nan;
+    }
+}
+
+bool IsNanBits(uint32_t u, bool half) {
+    return (u & (half ? 0x7FFFu : 0x7FFFFFFFu)) > (half ? 0x7C00u : 0x7F800000u);
+}
+
+// HLSL no fija los bits de un NaN: basta con que lo sea.
+bool SameBits(uint32_t a, uint32_t b, bool half) {
+    return a == b || (IsNanBits(a, half) && IsNanBits(b, half));
+}
+
+struct SpecialWave {
+    std::vector<uint32_t> tree, sequential;
+    uint32_t lo, hi;  // ignorando NaN; NaN si todas las lanes lo son
+};
+
+SpecialWave SimulateSpecial(const std::vector<uint32_t>& x, bool half, uint32_t (*add)(uint32_t, uint32_t)) {
+    const size_t n = x.size();
+    SpecialWave w{std::vector<uint32_t>(n), std::vector<uint32_t>(n), half ? 0x7E00u : 0x7FC00000u, 0};
+    for (size_t i = 1; i < n; ++i) w.tree[i] = x[i - 1];
+    for (size_t offset = 1; offset < n; offset <<= 1)
+        for (size_t i = n - 1; i >= offset; --i) w.tree[i] = add(w.tree[i], w.tree[i - offset]);
+    const uint32_t signBit = half ? 0x8000u : 0x80000000u, all = half ? 0xFFFFu : 0xFFFFFFFFu;
+    auto key = [&](uint32_t u) { return (u & signBit) ? (~u & all) : (u | signBit); };
+    w.hi = w.lo;
+    uint32_t acc = 0;
+    for (size_t i = 0; i < n; ++i) {
+        w.sequential[i] = acc;
+        acc = add(acc, x[i]);
+        const uint32_t v = add == AddFlush ? FlushDenormal(x[i]) : x[i];
+        if (IsNanBits(v, half)) continue;
+        if (IsNanBits(w.lo, half) || key(v) < key(w.lo)) w.lo = v;
+        if (IsNanBits(w.hi, half) || key(v) > key(w.hi)) w.hi = v;
+    }
+    return w;
+}
+
+LogicalReport CheckSpecial(const std::vector<Record>& rec, bool half, uint32_t (*add)(uint32_t, uint32_t)) {
+    LogicalReport r;
+    std::vector<uint32_t> x(kLogicalWave);
+    for (uint32_t g = 0; g < kNumGroups; ++g) {
+        for (uint32_t i = 0; i < kLogicalWave; ++i) x[i] = MakeSpecial(g * kLogicalWave + i, half);
+        const SpecialWave w = SimulateSpecial(x, half, add);
+        for (uint32_t i = 0; i < kLogicalWave; ++i) {
+            const Record& q = rec[g * kLogicalWave + i];
+            if (SameBits(q.value, w.tree[i], half) && SameBits(q.lane, w.lo, half) &&
+                SameBits(q.laneCount, w.hi, half) && q.waveId == (i | 0xC0DE0000u))
+                continue;
+            ++r.mismatches;
+            if (r.details.size() < 10) {
+                char buf[192];
+                std::snprintf(buf, sizeof(buf), "grupo %u (patrón %u) gi %2u: suma %08X (CPU %08X), min %08X (%08X), max %08X (%08X)",
+                              g, g % 8, i, q.value, w.tree[i], q.lane, w.lo, q.laneCount, w.hi);
+                r.details.emplace_back(buf);
+            }
+        }
+    }
+    return r;
+}
+
+const char* const kSpecialNames[8] = {"solo denormales", "denormales y normales", "+inf", "+inf y -inf",
+                                      "un NaN", "+0 y -0", "NaN e inf", "todo NaN"};
+
+// Diagnóstico: ¿coincide la onda física con la suma secuencial y con min/max sin NaN?
+void PrintSpecial(const char* title, const std::vector<Record>& physical, bool half,
+                  uint32_t (*add)(uint32_t, uint32_t)) {
+    std::map<std::pair<uint32_t, uint32_t>, std::vector<uint32_t>> waves;
+    for (uint32_t k = 0; k < kNumElems; ++k) waves[{k / kLogicalWave, physical[k].waveId >> 16}].push_back(k);
+    size_t sum[8] = {}, lo[8] = {}, hi[8] = {};
+    for (auto& entry : waves) {
+        std::sort(entry.second.begin(), entry.second.end(), [&](uint32_t a, uint32_t b) {
+            return (physical[a].waveId & 0xFF) < (physical[b].waveId & 0xFF);
+        });
+        std::vector<uint32_t> x;
+        for (const uint32_t k : entry.second) x.push_back(MakeSpecial(k, half));
+        const SpecialWave w = SimulateSpecial(x, half, add);
+        const uint32_t p = entry.first.first % 8;
+        for (size_t j = 0; j < x.size(); ++j) {
+            const Record& q = physical[entry.second[j]];
+            sum[p] += SameBits(q.value, w.sequential[j], half);
+            lo[p] += SameBits(q.lane, w.lo, half);
+            hi[p] += SameBits(q.laneCount, w.hi, half);
+        }
+    }
+    std::printf("\n=== %s: onda física igual a la referencia secuencial (%% de valores) ===\n", title);
+    for (uint32_t p = 0; p < 8; ++p)
+        std::printf("  %-22s suma %5.1f | min %5.1f | max %5.1f\n", kSpecialNames[p], sum[p] * 800.0 / kNumElems,
+                    lo[p] * 800.0 / kNumElems, hi[p] * 800.0 / kNumElems);
+}
+
+// Diagnóstico: ¿con qué precisión calcula el driver min16float?
+void PrintMinPrecision(const std::vector<Record>& rec, UINT support) {
+    size_t as16 = 0, as32 = 0, total = 0;
+    std::vector<uint32_t> x(kLogicalWave), wide(kLogicalWave);
+    for (uint32_t g = 0; g < kNumGroups; ++g) {
+        for (uint32_t i = 0; i < kLogicalWave; ++i) {
+            x[i]    = MakeSpecial(g * kLogicalWave + i, true);
+            wide[i] = FloatBits(HalfToFloat(x[i]));
+        }
+        const SpecialWave w16 = SimulateSpecial(x, true, AddHalf);
+        const SpecialWave w32 = SimulateSpecial(wide, false, AddPreserve);
+        for (uint32_t i = 0; i < kLogicalWave; ++i) {
+            const uint32_t v = rec[g * kLogicalWave + i].value;
+            const uint32_t e16 = FloatBits(HalfToFloat(w16.tree[i]));
+            if (SameBits(e16, w32.tree[i], false)) continue;  // no distingue las dos precisiones
+            ++total;
+            as16 += SameBits(v, e16, false);
+            as32 += SameBits(v, w32.tree[i], false);
+        }
+    }
+    std::printf("\n=== min16float (MinPrecisionSupport = 0x%X) ===\n", support);
+    std::printf("  De %zu sumas que dependen de la precisión: %zu salen como 16 bits y %zu como 32\n", total, as16, as32);
+}
+
 // ------------------------------------------------------------------ salida
 
 void PrintBoundary(const std::vector<uint32_t>& in, const std::vector<uint32_t>& cpu,
@@ -1245,6 +1417,28 @@ int Run(int argc, char** argv) {
     const FloatDivergenceReport fdr = checkFloatDiv("Floats con divergencia", "float_divergence", false);
     const FloatDivergenceReport fnr = checkFloatDiv("Floats en bucles anidados", "float_nested", true);
 
+    // Casos especiales: el control de denormales y float16_t necesitan SM 6.2.
+    struct SpecialTest {
+        const char* title;
+        const char* base;
+        bool half;
+        uint32_t (*add)(uint32_t, uint32_t);
+        LogicalReport groups64, groups256;
+    };
+    std::vector<SpecialTest> specials;
+    if (f.highestSM >= 0x62) {
+        specials.push_back({"Casos especiales, denormales conservados", "special_preserve", false, AddPreserve, {}, {}});
+        specials.push_back({"Casos especiales, denormales a cero", "special_ftz", false, AddFlush, {}, {}});
+        if (f.native16) specials.push_back({"Casos especiales, float16_t", "half", true, AddHalf, {}, {}});
+    }
+    for (auto& t : specials) {
+        const std::string base = t.base;
+        t.groups64  = CheckSpecial(runFile((base + "_logical64.cso").c_str(), kNumGroups), t.half, t.add);
+        t.groups256 = CheckSpecial(runFile((base + "_logical256.cso").c_str(), kNumElems / 256), t.half, t.add);
+        if (f.waveOps) PrintSpecial(t.title, runFile((base + "_wave.cso").c_str(), kNumGroups), t.half, t.add);
+    }
+    PrintMinPrecision(runFile("min16_logical64.cso", kNumGroups), f.minPrecision);
+
     std::printf("\n=== Veredicto ===\n");
     PrintVerdict("Ruta lógica de 64 hilos (groupshared + barreras)", lr);
     PrintVerdict("Ruta lógica de 64 hilos, grupos de 256", lr256);
@@ -1262,6 +1456,14 @@ int Run(int argc, char** argv) {
     PrintVerdict("Floats en bucles anidados en 64 hilos lógicos, grupos de 256", fnr.groups256);
     mismatches += floats.report.mismatches + floats256.report.mismatches + fdr.groups64.mismatches +
                   fdr.groups256.mismatches + fnr.groups64.mismatches + fnr.groups256.mismatches;
+    for (const auto& t : specials) {
+        const std::string title = std::string(t.title) + " en 64 hilos lógicos";
+        PrintVerdict(title.c_str(), t.groups64);
+        PrintVerdict((title + ", grupos de 256").c_str(), t.groups256);
+        mismatches += t.groups64.mismatches + t.groups256.mismatches;
+    }
+    if (f.highestSM < 0x62) std::printf("Casos especiales: OMITIDOS (hace falta Shader Model 6.2)\n");
+    else if (!f.native16) std::printf("Casos especiales, float16_t: OMITIDO (el adaptador no lo admite)\n");
     if (haveNative)
         std::printf("Comparación nativa [WaveSize(64)]: %s\n", nativePass ? "PASS" : "FAIL");
     else
@@ -1294,6 +1496,11 @@ int Run(int argc, char** argv) {
         add("floats anidados lógica64", "float_nested_logical64.cso");
         add("floats anidados lógica64 en grupos de 256", "float_nested_logical256.cso", kNumElems / 256);
         if (havePhysical) add("floats anidados física", "float_nested_wave.cso");
+        if (f.highestSM >= 0x62) {
+            add("casos especiales lógica64", "special_preserve_logical64.cso");
+            add("casos especiales lógica64 en grupos de 256", "special_preserve_logical256.cso", kNumElems / 256);
+            if (havePhysical) add("casos especiales física", "special_preserve_wave.cso");
+        }
         RunBench(g, cases);
     }
 
