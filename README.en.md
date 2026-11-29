@@ -94,7 +94,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 |:--|:--|:--|
 | **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
 | **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
-| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both; imitating BC1 and the filter in the shader costs up to x6.5 |
+| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both; imitating BC1 and the filter in the shader costs up to x6.5, and turning it into BC7 almost nothing, with 1 step of error in 4-color blocks |
 
 ## What is left
 
@@ -107,7 +107,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** turn BC1 into BC7, which uses the same weights as AMD (H3)
+- [ ] **Next:** anisotropic filtering and automatic LOD (H3)
 
 </td>
 <td>
@@ -538,8 +538,8 @@ adapters. Another 17 in the RTX model, such as changing a rounding or a bit, all
 > empirical, from this RTX.
 
 **Cost of imitating another GPU.** If AMD's BC1 is needed bit by bit, the RTX hardware is no use.
-`--emulate` measures the ways out: decoding and filtering in the shader, or decoding to RGBA8 on load,
-which takes 8 times the memory. It runs 1024 x 1024 threads with 16 bilinear samples each, from a BC1
+`--emulate` measures the ways out: decoding and filtering in the shader, decoding to RGBA8 on load,
+which takes 8 times the memory, or turning it into BC7, which takes twice. It runs 1024 x 1024 threads with 16 bilinear samples each, from a BC1
 texture, with consecutive or random coordinates. Milliseconds, p50 of three runs on the RTX:
 
 | Variant | Equal to the CPU, RTX | Equal to the CPU, WARP | 2048², consecutive | 2048², random | 8192², consecutive | 8192², random |
@@ -547,6 +547,7 @@ texture, with consecutive or random coordinates. Milliseconds, p50 of three runs
 | Coordinates only | — | — | 0.015–0.018 | 0.036–0.041 | 0.016 | 0.036 |
 | Hardware, BC1 | 100% | 21–26% | 0.044–0.049 | 0.444–0.481 | 0.044–0.045 | 0.462 |
 | Hardware, RGBA8 with AMD's BC1 | 100% | 22–27% | 0.046 | 0.587–0.589 | 0.046 | **4.71–4.93** |
+| Hardware, BC1 turned into BC7 (approximate) | 100% | 26–34% | 0.045 | 0.494–0.498 | 0.045 | 1.96–2.12 |
 | Filter in the shader | 100% | 67% | 0.121–0.122 | 0.457–0.530 | 0.120–0.121 | 0.468–0.556 |
 | BC1 and filter in the shader, NVIDIA (not optimized) | 100% | **100%** | 0.376–0.378 | 0.453–0.543 | 0.374–0.377 | 0.469–0.565 |
 | BC1 and filter in the shader, AMD | 100% | **100%** | 0.286–0.287 | 0.549–0.552 | 0.284–0.286 | 0.566–0.571 |
@@ -564,15 +565,31 @@ texture, with consecutive or random coordinates. Milliseconds, p50 of three runs
 - **With random ones, memory rules:** imitating it costs x1.3 at most. Decoding to RGBA8 is free if the
   texture fits in the GPU cache; if it does not (8192², 256 MB), x10–11. The prepared blocks of that
   texture (64 MB) do not fit either, and cost x4.4–4.6.
+- **Turning BC1 into BC7 on load:** with 2-bit indices, BC7 uses the same weights as AMD's formula and the
+  hardware decodes it exactly. It costs the same as plain BC1 with consecutive coordinates and takes twice
+  the memory; random in 8192², which is then 64 MB, x4.3–4.7. It is not exact, but it comes very close in
+  4-color blocks:
+
+| Blocks (random) | How many | BC1 in hardware: texels different from AMD | > 1 step | max | BC7: different | > 1 step | max | Exact blocks |
+|---|---|---|---|---|---|---|---|---|
+| 4 colors | 128,813 | 46.2% | 20.3% | 4 | 36.1% | **0%** | **1** | 20.6% |
+| 3 colors | 1348 | 21.0% | 0% | 1 | 56.3% | 2.1% | 8 | 3.4% |
+| 3 colors and transparency | 131,983 | 15.4% | 0% | 1 | 93.2% | 50.2% | 255 | 0% |
+
+- **When it is useful:** for opaque textures whose blocks all have 4 colors. The 3-color ones already come
+  out within 1 step on the RTX, and they get worse in BC7: there is no 1/2 weight nor a separate
+  transparent black.
 - **A detail of the filter:** in textures larger than 4096, the RTX truncates the coordinate to 1/256
   of a texel instead of rounding it (checked by hand up to 16384).
 
 Out of 25 deliberate errors in the shader, all 25 give FAIL on both adapters. Ten runs on the GPU and
-three on WARP give the same results, with 0 debug layer errors and 0 warnings.
+three on WARP give the same results, with 0 debug layer errors and 0 warnings. The step to BC7 gives PASS if 4-color
+blocks stay within 1 step and at least one in five comes out exact. Out of 17 deliberate errors in it, 15
+are detected; the other two change nothing in those blocks.
 
 > [!NOTE]
 > There is only bilinear BC1, with the RTX filter, because AMD's is not public. Random measurements vary
-> between runs, and the step of decoding or preparing on load is not measured. Other applications were
+> between runs, and the step of decoding, preparing or turning into BC7 on load is not measured. Other applications were
 > using the graphics card while measuring.
 
 ## All three together
@@ -832,6 +849,7 @@ wave64-prefix-test/
 ├── src/bc.h                      BC textures against the CPU (--bc)
 ├── src/filter.h                  filtering against the CPU (--filter)
 ├── src/emulate.h                 cost of imitating another GPU (--emulate)
+├── src/transcode.h               from BC1 to BC7 with AMD's weights
 ├── src/frame.h                   all three hypotheses together (--frame)
 ├── tests/controls.py             sensitivity controls
 └── shaders/
