@@ -1,12 +1,12 @@
 <h1 align="center">wave64-prefix-test</h1>
 
 <p align="center">
-  <b>Español</b> · <a href="README.en.md">English</a>
+  <b>English</b> · <a href="README.es.md">Español</a>
 </p>
 
 <p align="center">
-  ¿Puede una GPU con ondas de 32 lanes comportarse como una de 64?<br>
-  Pruebas de corrección y coste en Direct3D 12, valor por valor frente a la CPU.
+  Can a GPU with 32-lane waves behave like one with 64?<br>
+  Correctness and cost tests in Direct3D 12, checked value by value against the CPU.
 </p>
 
 <p align="center">
@@ -14,139 +14,143 @@
   <img alt="HLSL: SM 6.0" src="https://img.shields.io/badge/HLSL-SM%206.0-2a78d6?style=flat-square">
   <img alt="C++: 17" src="https://img.shields.io/badge/C%2B%2B-17-2a78d6?style=flat-square">
   <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
-  <img alt="estado: en progreso" src="https://img.shields.io/badge/estado-en%20progreso-eb6834?style=flat-square">
+  <img alt="status: in progress" src="https://img.shields.io/badge/status-in%20progress-eb6834?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="#progreso">Progreso</a> ·
-  <a href="#qué-falta-por-hacer">Qué falta</a> ·
-  <a href="#cómo-funciona">Cómo funciona</a> ·
-  <a href="#empezar">Empezar</a> ·
-  <a href="#coste">Coste</a> ·
-  <a href="#h2-memoria-y-streaming">H2</a> ·
-  <a href="#h3-texturas">H3</a> ·
-  <a href="#las-tres-juntas">Las tres juntas</a> ·
-  <a href="#conformidad-de-imagen">Imagen</a> ·
-  <a href="#qué-demuestra-un-pass">Qué demuestra</a> ·
-  <a href="#detalles">Detalles</a>
+  <a href="#progress">Progress</a> ·
+  <a href="#what-is-left">What is left</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#cost">Cost</a> ·
+  <a href="#h2-memory-and-streaming">H2</a> ·
+  <a href="#h3-textures">H3</a> ·
+  <a href="#all-three-together">All three together</a> ·
+  <a href="#image-conformance">Image</a> ·
+  <a href="#what-a-pass-proves">What a PASS proves</a> ·
+  <a href="#details">Details</a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/prefix-dark.svg">
-  <img alt="Suma prefija de 64 unos: la emulada llega a 63 y coincide con la CPU; la física reinicia en el índice 32 y termina en 31" src="assets/prefix-light.svg" width="880">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/prefix-en-dark.svg">
+  <img alt="Prefix sum of 64 ones: the emulated one reaches 63 and matches the CPU; the physical one restarts at index 32 and ends at 31" src="assets/prefix-en-light.svg" width="880">
 </picture>
 
-## Progreso
+> [!NOTE]
+> There is also a [Spanish version](README.es.md). Code comments and program output are in
+> Spanish; quoted names such as `OMITIDA` (skipped) or `MAL` (bad) appear that way on screen.
+
+## Progress
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/progress-dark.svg">
-  <img alt="32 de 32 pruebas ejecutadas en PASS y 594 de 594 errores detectados por la GPU. Falta contrastar con ondas de 64 reales" src="assets/progress-light.svg" width="880">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/progress-en-dark.svg">
+  <img alt="32 of 32 tests run are PASS and the GPU detects 594 of 594 errors. The check against real 64-lane waves is missing" src="assets/progress-en-light.svg" width="880">
 </picture>
 
 <details>
-<summary><b>Ver como tabla, con las repeticiones</b></summary>
+<summary><b>View as a table, with repetitions</b></summary>
 
-| Prueba | Grupos | RTX 4070 SUPER | WARP | Coste frente a la física |
+| Test | Groups | RTX 4070 SUPER | WARP | Cost vs. physical |
 |:--|:-:|:-:|:-:|:-:|
-| Suma exclusiva, enteros | 64 / 256 | ✅ 100/100 | ✅ 3/3 | las barreras, ×1,5 / ×1,8 |
-| Divergencia (`if`/`else` y bucle) | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,6 / ×4,7 |
-| Bucles anidados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,8 / ×6,4 |
-| Tres niveles de bucle con `return` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×4,6 / ×8,7 |
-| Floats: suma, mínimo, máximo, punto fijo | 64 / 256 | ✅ 100/100 | ✅ 3/3 | sin base comparable |
-| Floats con divergencia | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,2 / ×3,4 |
-| Floats en bucles anidados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×2,8 / ×3,9 |
-| NaN, infinitos y ±0, con denormales conservados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,3 / ×1,2 |
-| Lo mismo, con denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,3 / ×1,2 |
-| Lo mismo, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,2 / ×1,2 |
-| Esos casos con divergencia, denormales conservados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,6 |
-| Esos casos con divergencia, denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
-| Esos casos con divergencia, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,5 / ×1,4 |
-| Esos casos en bucles anidados, denormales conservados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
-| Esos casos en bucles anidados, denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
-| Esos casos en bucles anidados, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,4 / ×1,5 |
+| Exclusive sum, integers | 64 / 256 | ✅ 100/100 | ✅ 3/3 | barriers, ×1.5 / ×1.8 |
+| Divergence (`if`/`else` and loop) | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3.6 / ×4.7 |
+| Nested loops | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3.8 / ×6.4 |
+| Three loop levels with `return` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×4.6 / ×8.7 |
+| Floats: sum, minimum, maximum, fixed point | 64 / 256 | ✅ 100/100 | ✅ 3/3 | no comparable baseline |
+| Floats with divergence | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3.2 / ×3.4 |
+| Floats in nested loops | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×2.8 / ×3.9 |
+| NaN, infinities and ±0, denormals preserved | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.3 / ×1.2 |
+| The same, denormals flushed to zero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.3 / ×1.2 |
+| The same, in `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.2 / ×1.2 |
+| Those cases with divergence, denormals preserved | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.7 / ×1.6 |
+| Those cases with divergence, denormals flushed | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.7 / ×1.7 |
+| Those cases with divergence, in `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.5 / ×1.4 |
+| Those cases in nested loops, denormals preserved | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.7 / ×1.7 |
+| Those cases in nested loops, denormals flushed | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.7 / ×1.7 |
+| Those cases in nested loops, in `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.4 / ×1.5 |
 
-✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. La capa de depuración de D3D12
-no da errores ni avisos en la GPU ni en WARP. WARP es el adaptador por
-software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
-de 64 y la segunda de 256. Cuatro de los 594 errores solo se detectan a veces (ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
-ejecutado en la GPU.
+✅ counts runs with PASS, on driver 32.0.16.2124. The D3D12 debug layer reports no errors or
+warnings on the GPU or on WARP. WARP is Microsoft's software adapter.
+Under "Errors detected" and "Cost", the first figure is for groups of 64 and the second for
+groups of 256. Four of the 594 errors are only detected sometimes (see "Sensitivity").
+Leaving the loop per individual wave is not counted: it has not been run on the GPU.
 
 </details>
 
-### Conclusiones por ahora
+### Conclusions so far
 
-- Con enteros, la emulación es idéntica bit a bit en todo lo probado.
-- Con sumas de floats es determinista y precisa, pero no se puede garantizar que dé
-  los mismos bits que el hardware original.
-- Lo caro es la divergencia, sobre todo con bucles anidados en grupos de 256. Sin
-  divergencia, emular suma, mínimo y máximo de floats cuesta solo ×1,2–×1,3.
-- Con NaN, infinitos y denormales, la traducción reproduce una semántica fija, pero HLSL
-  deja varios casos abiertos y los adaptadores difieren (ver «Qué demuestra un PASS»).
-- Son programas sintéticos: apoyan que lo difícil está en las operaciones de onda y
-  la sincronización, pero no lo demuestran.
+- With integers, the emulation is bit-for-bit identical in everything tested.
+- With float sums it is deterministic and accurate, but it cannot be guaranteed to give the
+  same bits as the original hardware.
+- Divergence is what is expensive, especially nested loops in groups of 256. Without
+  divergence, emulating sum, minimum and maximum of floats costs only ×1.2–×1.3.
+- With NaN, infinities and denormals, the translation reproduces fixed semantics, but HLSL
+  leaves several cases open and adapters differ (see "What a PASS proves").
+- These are synthetic programs: they support the idea that the hard part is wave operations
+  and synchronization, but they do not prove it.
 
-### Dónde está la hipótesis
+### Where the hypothesis stands
 
-| Hipótesis | Estado | Qué se sabe |
+| Hypothesis | Status | What is known |
 |:--|:--|:--|
-| **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
-| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho; desde un NVMe a 60 fps, 48 MB por fotograma llegan a tiempo y 64 MB no |
-| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | 🟡 En curso | BC6H y BC7 se decodifican exactos; BC1–BC5 se apartan del ideal hasta 7 pasos de 255 en la RTX y 1,65 en WARP; el filtrado, menos de 3/256 en los dos, pero el LOD de la RTX se aparta hasta 0,74 niveles; imitar BC1 y el filtro en el shader cuesta hasta x6,5, y pasarlo a BC7 casi nada, con 1 paso de error en bloques de 4 colores |
+| **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
+| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
+| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both, but the RTX LOD is up to 0.74 levels away; imitating BC1 and the filter in the shader costs up to x6.5, and turning it into BC7 almost nothing, with 1 step of error in 4-color blocks |
 
-## Qué falta por hacer
+## What is left
 
 <table>
 <tr>
-<th width="300">🟢 Se puede hacer ya</th>
-<th width="300">🟡 Necesita algo más</th>
-<th width="300">⚪ Sin empezar</th>
+<th width="300">🟢 Can be done now</th>
+<th width="300">🟡 Needs something else</th>
+<th width="300">⚪ Not started</th>
 </tr>
 <tr valign="top">
 <td>
 
-Nada pendiente: lo que falta necesita hardware, una descarga o empezar algo grande.
+Nothing pending: what is left needs hardware, a download or starting something big.
 
 </td>
 <td>
 
-- [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
-- [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
-- [ ] H2 con VRAM escrita por la CPU<br><sub>activar Resizable BAR en la BIOS</sub>
-- [ ] H2 con DirectStorage<br><sub>descargar su SDK</sub>
-- [ ] Repetir los tiempos del fotograma<br><sub>con la gráfica libre</sub>
+- [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
+- [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
+- [ ] H2 with VRAM written by the CPU<br><sub>enable Resizable BAR in the BIOS</sub>
+- [ ] H2 with DirectStorage<br><sub>download its SDK</sub>
+- [ ] Repeat the frame timings<br><sub>with the graphics card free</sub>
 
 </td>
 <td>
 
-- [ ] Traducir desde binarios RDNA 2
-- [ ] H3: DCC y BCPack
+- [ ] Translate from RDNA 2 binaries
+- [ ] H3: DCC and BCPack
 
 </td>
 </tr>
 </table>
 
-## Cómo funciona
+## How it works
 
 ```mermaid
 flowchart LR
-    I["Datos sintéticos<br>semilla fija"] --> CPU["Referencia en CPU<br>onda de 64 lanes"]
-    I --> L["Ruta emulada<br>groupshared + barreras"]
-    I --> F["Ruta física<br>wave intrinsics"]
-    CPU --> C{"¿Iguales,<br>valor por valor?"}
+    I["Synthetic data<br>fixed seed"] --> CPU["CPU reference<br>64-lane wave"]
+    I --> L["Emulated path<br>groupshared + barriers"]
+    I --> F["Physical path<br>wave intrinsics"]
+    CPU --> C{"Equal,<br>value by value?"}
     L --> C
-    C -- sí --> P["PASS · código 0"]
-    C -- no --> X["FAIL · código 1"]
-    F -. "solo diagnóstico" .-> R["Valida el modelo de CPU<br>con las ondas reales"]
+    C -- yes --> P["PASS · code 0"]
+    C -- no --> X["FAIL · code 1"]
+    F -. "diagnostic only" .-> R["Validates the CPU model<br>against real waves"]
 ```
 
-- **Ramas:** se convierten en predicados, para que todos los hilos alcancen todas las barreras.
-- **Bucles:** terminan por votación de todo el grupo, no de cada onda.
-- **Operaciones de onda:** se reconstruyen con `groupshared`, atómicos y barreras, sin depender del ancho ni del orden de las lanes físicas.
+- **Branches:** they become predicates, so that every thread reaches every barrier.
+- **Loops:** they end by a vote of the whole group, not of each wave.
+- **Wave operations:** they are rebuilt with `groupshared`, atomics and barriers, without depending on the width or the order of the physical lanes.
 
-## Empezar
+## Getting started
 
-Necesitas Windows 10 u 11 y Visual Studio 2022 Build Tools con **Desarrollo para el
-escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
+You need Windows 10 or 11 and Visual Studio 2022 Build Tools with **Desktop development
+with C++**. `build.bat` finds the tools through `vswhere`:
 
 ```powershell
 .\build.bat
@@ -154,51 +158,51 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 ```
 
 <details>
-<summary><b>Opciones y códigos de salida</b></summary>
+<summary><b>Options and exit codes</b></summary>
 
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
                        [--frame] [--lod] [--raster]
                        [--output]
-  --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
-  --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
-  --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
-  --bench       mide los tiempos de GPU tras la prueba; no cambia el código de salida
-  --stream      en lugar de las pruebas, mide la memoria y el streaming (H2); unos 40 s
-  --disk DIR    en lugar de las pruebas, mide el streaming desde disco (H2) con un archivo
-                temporal de 2 GB en DIR; menos de 2 minutos en un NVMe
-  --bc          en lugar de las pruebas, compara las texturas BC con la CPU (H3)
-  --filter      en lugar de las pruebas, compara el filtrado con la CPU (H3)
-  --emulate     en lugar de las pruebas, mide el coste de imitar a otra GPU (H3)
-  --frame       en lugar de las pruebas, mide H1, H2 y H3 en un fotograma; unos 2 minutos
-  --lod         en lugar de las pruebas, compara el LOD y el anisótropo con la CPU (H3)
-  --raster      en lugar de las pruebas, compara el rasterizado con la CPU
-  --output      en lugar de las pruebas, compara formatos de salida, mezcla y profundidad
+  --adapter N   index of the adapter in the printed list (default: the first hardware one)
+  --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
+  --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
+  --bench       measures GPU times after the test; does not change the exit code
+  --stream      instead of the tests, measures memory and streaming (H2); about 40 s
+  --disk DIR    instead of the tests, measures streaming from disk (H2) with a 2 GB
+                temporary file in DIR; under 2 minutes on an NVMe drive
+  --bc          instead of the tests, compares BC textures with the CPU (H3)
+  --filter      instead of the tests, compares filtering with the CPU (H3)
+  --emulate     instead of the tests, measures the cost of imitating another GPU (H3)
+  --frame       instead of the tests, measures H1, H2 and H3 in one frame; about 2 minutes
+  --lod         instead of the tests, compares LOD and anisotropy with the CPU (H3)
+  --raster      instead of the tests, compares rasterization with the CPU
+  --output      instead of the tests, compares output formats, blending and depth
 ```
 
-| Código | Significado |
+| Code | Meaning |
 |---|---|
-| 0 | Las rutas lógicas (suma, divergencia, bucles anidados, tres niveles con `return`, floats, floats con divergencia, floats en bucles anidados y casos especiales, en grupos de 64 y 256) coinciden con la CPU en los 1 048 576 valores de cada una (PASS) |
-| 1 | Alguna ruta lógica discrepa de la CPU (FAIL) |
-| 2 | Error de configuración (sin dispositivo, sin SM 6.0, shader no encontrado, etc.) o, con `--debug`, algún error de la capa de depuración |
+| 0 | The logical paths (sum, divergence, nested loops, three levels with `return`, floats, floats with divergence, floats in nested loops and special cases, in groups of 64 and 256) match the CPU in all 1,048,576 values of each one (PASS) |
+| 1 | Some logical path differs from the CPU (FAIL) |
+| 2 | Setup error (no device, no SM 6.0, shader not found, etc.) or, with `--debug`, any error from the debug layer |
 
 </details>
 
 <details>
-<summary><b>Requisitos completos</b></summary>
+<summary><b>Full requirements</b></summary>
 
-- Windows 10 (1803 o posterior) o Windows 11, con una GPU y un driver compatibles con D3D12 y Shader Model 6.0.
-- Visual Studio 2022 Build Tools con la carga de trabajo **Desarrollo para el escritorio con C++**. Incluye MSVC, el Windows SDK (que trae `dxc.exe` y `dxil.dll`) y "Herramientas de CMake de C++ para Windows".
-- La ruta nativa necesita además que el runtime de D3D12 y el driver admitan SM 6.6. Si no, se registra como OMITIDA y la prueba principal se ejecuta igual.
-- Los casos especiales necesitan SM 6.2 y, para `float16_t`, un adaptador que lo admita. Si no, se registran como OMITIDOS.
+- Windows 10 (1803 or later) or Windows 11, with a GPU and driver that support D3D12 and Shader Model 6.0.
+- Visual Studio 2022 Build Tools with the **Desktop development with C++** workload. It includes MSVC, the Windows SDK (which brings `dxc.exe` and `dxil.dll`) and "C++ CMake tools for Windows".
+- The native path also needs the D3D12 runtime and the driver to support SM 6.6. Otherwise it is reported as OMITIDA (skipped) and the main test runs anyway.
+- The special cases need SM 6.2 and, for `float16_t`, an adapter that supports it. Otherwise they are reported as OMITIDOS (skipped).
 
 </details>
 
 <details>
-<summary><b>Compilar con CMake</b></summary>
+<summary><b>Building with CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 69 shaders salen idénticos
-byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 69 shaders come out byte for
+byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -206,755 +210,758 @@ cmake --build build --config Release
 .\build\bin\wave64_prefix_test.exe
 ```
 
-Si no encuentra `dxc.exe`, o quieres otra versión, añade al primer comando
-`-DDXC_EXECUTABLE="C:\ruta\dxc.exe"`. Evita carpetas bajo `AppData`: MSBuild no sigue ahí las
-dependencias y recompila todos los shaders cada vez.
+If it does not find `dxc.exe`, or you want another version, add
+`-DDXC_EXECUTABLE="C:\path\dxc.exe"` to the first command. Avoid folders under `AppData`:
+MSBuild does not track dependencies there and rebuilds every shader each time.
 
 </details>
 
-## Coste
+## Cost
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/cost-dark.svg">
-  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Tres niveles con return: 4,6 y 8,7. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9. Casos especiales: 1,3 y 1,2. Especiales con divergencia: 1,7 y 1,6. Especiales anidados: 1,7 y 1,7" src="assets/cost-light.svg" width="880">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/cost-en-dark.svg">
+  <img alt="Cost vs. the physical path. Divergence: 3.6 with groups of 64 and 4.7 with 256. Nested loops: 3.8 and 6.4. Three levels with return: 4.6 and 8.7. Floats with divergence: 3.2 and 3.4. Floats in nested loops: 2.8 and 3.9. Special cases: 1.3 and 1.2. Specials with divergence: 1.7 and 1.6. Nested specials: 1.7 and 1.7" src="assets/cost-en-light.svg" width="880">
 </picture>
 
 > [!NOTE]
-> La comparación es orientativa: la ruta física calcula otro resultado y sus bucles
-> pueden hacer otro número de iteraciones.
+> The comparison is indicative: the physical path computes a different result and its loops
+> may run a different number of iterations.
 
 <details>
-<summary><b>Tablas de tiempos y método de medida</b></summary>
+<summary><b>Timing tables and measurement method</b></summary>
 
-Timestamps de GPU alrededor de 16 dispatches por intervalo, 50 repeticiones de
-calentamiento y 100 medidas, con el orden de las rutas rotando y una lista de
-comandos por repetición. En NVIDIA los
-timestamps avanzan a saltos de ~1 us aunque la frecuencia declarada sea mayor;
-por eso no se mide un solo dispatch.
+GPU timestamps around 16 dispatches per interval, 50 warm-up repetitions and 100
+measurements, with the order of the paths rotating and one command list per repetition. On
+NVIDIA, timestamps advance in steps of ~1 us even though the reported frequency is higher;
+that is why a single dispatch is not measured.
 
-Medido en una RTX 4070 SUPER (driver 32.0.16.2124), 16 384 grupos, mediana por
-dispatch en 5 ejecuciones:
+Measured on an RTX 4070 SUPER (driver 32.0.16.2124), 16,384 groups, median per dispatch over
+5 runs:
 
-| Ruta | us por dispatch |
+| Path | us per dispatch |
 |---|---|
-| Lógica de 64 con barreras | 17,0–19,7 |
-| Lógica de 64 sin barreras (resultado incorrecto) | 11,4–12,8 |
-| Física (`WavePrefixSum`) | 25,8–28,9 |
-| Lógica de 64 en grupos de 256, con barreras | 21,5–21,6 |
-| Lógica de 64 en grupos de 256, sin barreras (resultado incorrecto) | 12,2 |
+| Logical 64 with barriers | 17.0–19.7 |
+| Logical 64 without barriers (wrong result) | 11.4–12.8 |
+| Physical (`WavePrefixSum`) | 25.8–28.9 |
+| Logical 64 in groups of 256, with barriers | 21.5–21.6 |
+| Logical 64 in groups of 256, without barriers (wrong result) | 12.2 |
 
-Con barreras, el dispatch tarda unas **1,5 veces** lo que sin ellas (x1,49–x1,54, entre +5,6 y +6,9 us).
-En grupos de 256 la proporción sube a **x1,77** (+9,3 us).
+With barriers, the dispatch takes about **1.5 times** as long as without them (x1.49–x1.54, between +5.6 and +6.9 us).
+In groups of 256 the ratio rises to **x1.77** (+9.3 us).
 
-- La base es la misma ruta sin barreras, no la física: `WavePrefixSum` sale más
-  lenta que la ruta lógica en esta GPU, y restarla daría un coste negativo.
-- La cifra incluye también las optimizaciones que el driver puede hacer al no
-  haber barreras. Es una aproximación, no el coste aislado de la instrucción.
-- El tiempo absoluto varía ~15 % con la frecuencia de la GPU; la proporción es
-  más estable. `ID3D12Device::SetStablePowerState(TRUE)` lo reduciría, pero exige
-  el modo desarrollador de Windows.
+- The baseline is the same path without barriers, not the physical one: `WavePrefixSum` is
+  slower than the logical path on this GPU, and subtracting it would give a negative cost.
+- The figure also includes whatever the driver can optimize when there are no barriers. It is
+  an approximation, not the isolated cost of the instruction.
+- Absolute time varies by ~15% with the GPU clock; the ratio is more stable.
+  `ID3D12Device::SetStablePowerState(TRUE)` would reduce it, but it requires Windows
+  developer mode.
 
-#### Divergencia
+#### Divergence
 
-Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
+Median per dispatch of 1,048,576 threads, over 5 runs:
 
-| Ruta | us por dispatch | Frente a la física |
+| Path | us per dispatch | vs. physical |
 |---|---|---|
-| 64 hilos lógicos, grupos de 64 | 57,3–57,4 | x3,6 |
-| 64 hilos lógicos, grupos de 256 | 74,7–74,8 | x4,7 |
-| Física (ondas de 32) | 15,9 | x1 |
+| 64 logical threads, groups of 64 | 57.3–57.4 | x3.6 |
+| 64 logical threads, groups of 256 | 74.7–74.8 | x4.7 |
+| Physical (32-lane waves) | 15.9 | x1 |
 
-- Pasar de 64 a 256 cuesta x1,30, pero no todo son las barreras más anchas. La
-  versión de 64 con los índices sin simplificar (`gi / 64`, `gi % 64`) tarda
-  70,3–70,6 us, así que unos 13 us vienen de ahí y solo unos 4–5 us del resto.
-- La comparación con la física es orientativa: da otro resultado y su bucle puede
-  hacer otro número de iteraciones.
+- Going from 64 to 256 costs x1.30, but it is not all due to the wider barriers. The 64
+  version with unsimplified indices (`gi / 64`, `gi % 64`) takes 70.3–70.6 us, so about 13 us
+  come from there and only about 4–5 us from the rest.
+- The comparison with the physical path is indicative: it gives a different result and its
+  loop may run a different number of iterations.
 
-#### Bucles anidados
+#### Nested loops
 
-| Ruta | us por dispatch | Frente a la física |
+| Path | us per dispatch | vs. physical |
 |---|---|---|
-| 64 hilos lógicos, grupos de 64 | 142,9–143,4 | x3,8 |
-| 64 hilos lógicos, grupos de 256 | 228,4–242,6 | x6,1–x6,5 |
-| Física (ondas de 32) | 37,4–37,5 | x1 |
+| 64 logical threads, groups of 64 | 142.9–143.4 | x3.8 |
+| 64 logical threads, groups of 256 | 228.4–242.6 | x6.1–x6.5 |
+| Physical (32-lane waves) | 37.4–37.5 | x1 |
 
-- Pasar de 64 a 256 cuesta entre x1,60 y x1,69, más que sin anidar (x1,30). Con los índices sin
-  simplificar, la versión de 64 tarda 168–180 us, así que aquí la mayor parte de la
-  diferencia no viene de los índices. No se ha separado cuánto es por las barreras
-  más anchas y cuánto por esperar en cada bucle a la onda más lenta de las cuatro.
+- Going from 64 to 256 costs between x1.60 and x1.69, more than without nesting (x1.30). With
+  unsimplified indices the 64 version takes 168–180 us, so here most of the difference does
+  not come from the indices. How much is due to the wider barriers and how much to waiting in
+  each loop for the slowest of the four waves has not been separated.
 
-#### Tres niveles con return
+#### Three levels with return
 
-| Ruta | us por dispatch | Frente a la física |
+| Path | us per dispatch | vs. physical |
 |---|---|---|
-| 64 hilos lógicos, grupos de 64 | 217,6–230,7 | x4,6 |
-| 64 hilos lógicos, grupos de 256 | 405,6–420,3 | x8,5–x8,8 |
-| Física (ondas de 32) | 47,7–47,9 | x1 |
+| 64 logical threads, groups of 64 | 217.6–230.7 | x4.6 |
+| 64 logical threads, groups of 256 | 405.6–420.3 | x8.5–x8.8 |
+| Physical (32-lane waves) | 47.7–47.9 | x1 |
 
 #### Floats
 
-| Ruta | us por dispatch | Frente a la física |
+| Path | us per dispatch | vs. physical |
 |---|---|---|
-| Floats, grupos de 64 | 26,8–26,9 | no comparable |
-| Floats, grupos de 256 | 26,1 | no comparable |
-| Floats con divergencia, grupos de 64 | 107,4–107,7 | x3,2 |
-| Floats con divergencia, grupos de 256 | 116,3–116,6 | x3,4 |
-| Floats con divergencia, física (ondas de 32) | 33,8–33,9 | x1 |
-| Floats en bucles anidados, grupos de 64 | 203,0–203,4 | x2,8 |
-| Floats en bucles anidados, grupos de 256 | 283,3–283,9 | x3,9 |
-| Floats en bucles anidados, física (ondas de 32) | 73,0–73,2 | x1 |
+| Floats, groups of 64 | 26.8–26.9 | not comparable |
+| Floats, groups of 256 | 26.1 | not comparable |
+| Floats with divergence, groups of 64 | 107.4–107.7 | x3.2 |
+| Floats with divergence, groups of 256 | 116.3–116.6 | x3.4 |
+| Floats with divergence, physical (32-lane waves) | 33.8–33.9 | x1 |
+| Floats in nested loops, groups of 64 | 203.0–203.4 | x2.8 |
+| Floats in nested loops, groups of 256 | 283.3–283.9 | x3.9 |
+| Floats in nested loops, physical (32-lane waves) | 73.0–73.2 | x1 |
 
-- `float_wave.cso` solo calcula la suma, así que no sirve de base para `floats.hlsl`. La
-  base comparable es la de los casos especiales, donde la física hace el mismo trabajo:
+- `float_wave.cso` only computes the sum, so it is no baseline for `floats.hlsl`. The
+  comparable baseline is the one for the special cases, where the physical path does the
+  same work:
 
-| Ruta | us por dispatch | Frente a la física |
+| Path | us per dispatch | vs. physical |
 |---|---|---|
-| Casos especiales, grupos de 64 | 19,4–19,5 | x1,27 |
-| Casos especiales, grupos de 256 | 18,8–18,9 | x1,23 |
-| Casos especiales, física (ondas de 32) | 15,2–15,4 | x1 |
-| Denormales a cero, 64 / 256 / física | 19,4 / 18,8 / 15,4 | x1,26 / x1,23 |
-| `float16_t`, 64 / 256 / física | 19,3 / 18,6 / 15,8 | x1,22 / x1,18 |
-| Con divergencia, denormales conservados, 64 / 256 / física | 109,7 / 108,3 / 65,8 | x1,67 / x1,65 |
-| Con divergencia, denormales a cero, 64 / 256 / física | 115,9 / 114,7 / 68,7 | x1,69 / x1,67 |
-| Con divergencia, `float16_t`, 64 / 256 / física | 111,4 / 109,1 / 76,1 | x1,46 / x1,43 |
-| En bucles anidados, denormales conservados, 64 / 256 / física | 249,8 / 261,1 / 149,9 | x1,67 / x1,74 |
-| En bucles anidados, denormales a cero, 64 / 256 / física | 271,6 / 277,4 / 160,8 | x1,69 / x1,72 |
-| En bucles anidados, `float16_t`, 64 / 256 / física | 255,6 / 263,4 / 180,9 | x1,41 / x1,46 |
+| Special cases, groups of 64 | 19.4–19.5 | x1.27 |
+| Special cases, groups of 256 | 18.8–18.9 | x1.23 |
+| Special cases, physical (32-lane waves) | 15.2–15.4 | x1 |
+| Denormals flushed, 64 / 256 / physical | 19.4 / 18.8 / 15.4 | x1.26 / x1.23 |
+| `float16_t`, 64 / 256 / physical | 19.3 / 18.6 / 15.8 | x1.22 / x1.18 |
+| With divergence, denormals preserved, 64 / 256 / physical | 109.7 / 108.3 / 65.8 | x1.67 / x1.65 |
+| With divergence, denormals flushed, 64 / 256 / physical | 115.9 / 114.7 / 68.7 | x1.69 / x1.67 |
+| With divergence, `float16_t`, 64 / 256 / physical | 111.4 / 109.1 / 76.1 | x1.46 / x1.43 |
+| In nested loops, denormals preserved, 64 / 256 / physical | 249.8 / 261.1 / 149.9 | x1.67 / x1.74 |
+| In nested loops, denormals flushed, 64 / 256 / physical | 271.6 / 277.4 / 160.8 | x1.69 / x1.72 |
+| In nested loops, `float16_t`, 64 / 256 / physical | 255.6 / 263.4 / 180.9 | x1.41 / x1.46 |
 
-- La física de divergencia calcula otro resultado y no escribe el mínimo: la
-  comparación es orientativa.
+- The physical divergence path computes a different result and does not write the minimum:
+  the comparison is indicative.
 
 </details>
 
-## H2: memoria y streaming
+## H2: memory and streaming
 
-`--stream` mide lo que cambia al pasar de la memoria unificada de una consola a una VRAM
-separada por PCIe. Las cifras son de la RTX 4070 SUPER (PCIe 4.0 x16), sin capa
-de depuración: seis ejecuciones para los datos dinámicos y tres para las texturas.
+`--stream` measures what changes when going from a console's unified memory to VRAM behind
+PCIe. The figures come from the RTX 4070 SUPER (PCIe 4.0 x16), without the debug
+layer: six runs for dynamic data and three for textures.
 
-**Datos dinámicos.** El mismo shader lee 4 MB nuevos en cada dispatch:
+**Dynamic data.** The same shader reads 4 MB of new data in each dispatch:
 
-| De dónde los lee | us por dispatch (p50) | p99 | Frente a VRAM |
+| Where it reads from | us per dispatch (p50) | p99 | vs. VRAM |
 |---|---|---|---|
-| VRAM, ya residentes | 16,4 | 17,4 | x1 |
-| Memoria de CPU, por PCIe | 321,5–322,6 | 338,9–384,0 | **x19,6–19,7** |
-| Memoria de CPU, copiados antes a VRAM | 189,4–190,5 | 191,5–201,7 | x11,6 |
-| VRAM escrita por la CPU (`GPU_UPLOAD`) | no medido | — | Resizable BAR está desactivado |
+| VRAM, already resident | 16.4 | 17.4 | x1 |
+| CPU memory, over PCIe | 321.5–322.6 | 338.9–384.0 | **x19.6–19.7** |
+| CPU memory, copied to VRAM first | 189.4–190.5 | 191.5–201.7 | x11.6 |
+| VRAM written by the CPU (`GPU_UPLOAD`) | not measured | — | Resizable BAR is disabled |
 
-**Texturas.** Cada fotograma sube teselas de 64 KB a una textura de 64 capas de 4 MB, un shader
-lee 16 capas (64 MB) y la GPU ejecuta 70 dispatches de divergencia. Se lee lo recién subido, con
-tres políticas:
+**Textures.** Each frame uploads 64 KB tiles to a texture with 64 slices of 4 MB, a shader reads
+16 slices (64 MB) and the GPU runs 70 divergence dispatches. It reads what was just uploaded,
+with three policies:
 
-- **Directa:** la copia va en la misma cola que la lectura, justo antes.
-- **Copia, mismo fotograma:** la copia va en una cola aparte y la principal espera a que acabe.
-- **Copia, siguiente:** lo mismo, pero se lee lo que subió el fotograma anterior.
+- **Direct:** the copy goes in the same queue as the read, right before it.
+- **Copy, same frame:** the copy goes in a separate queue and the main one waits for it to finish.
+- **Copy, next frame:** the same, but it reads what the previous frame uploaded.
 
-Tiempos en milisegundos. El de GPU no incluye la espera a la cola de copia; el de fotograma, sí:
+Times in milliseconds. GPU time does not include the wait for the copy queue; frame time does:
 
-| MB por fotograma | Política | GPU p50, carga física | GPU p50, carga emulada | Fotograma p50 / p99, física | Fotograma p50 / p99, emulada |
+| MB per frame | Policy | GPU p50, physical load | GPU p50, emulated load | Frame p50 / p99, physical | Frame p50 / p99, emulated |
 |---|---|---|---|---|---|
-| 0 | — | 1,36–1,37 | 4,29 | 1,4 / 1,5–1,6 | 4,3 / 4,5–4,6 |
-| 4 | directa | 1,56–1,57 | 4,49 | 1,6 / 1,8 | 4,5 / 4,7–4,8 |
-| 16 | directa | 2,09–2,13 | 5,02 | 2,1 / 2,4–3,3 | 5,0 / 5,2–5,3 |
-| 64 | directa | 4,19–4,20 | 7,16–7,18 | 5,4–5,5 / 7,1–7,8 | 7,2 / 7,7–9,2 |
-| 4 | copia, mismo fotograma | 1,37 | 4,29 | 1,4 / 1,5–1,6 | 4,3 / 4,5–4,6 |
-| 16 | copia, mismo fotograma | 1,38 | 4,29 | 1,4 / 1,8–2,0 | 4,3 / 4,5–4,7 |
-| 64 | copia, mismo fotograma | 1,36 | 4,29 | 5,4–5,5 / 7,1–7,2 | 5,4 / 7,1–7,6 |
-| 4 | copia, siguiente | 1,37 | 4,29–4,30 | 1,4 / 1,5–1,6 | 4,3 / 4,5–4,6 |
-| 16 | copia, siguiente | 1,38 | 4,29–4,30 | 1,4–1,5 / 1,8–2,6 | 4,3 / 4,4–4,5 |
-| 64 | copia, siguiente | 1,38–1,39 | 4,30–4,31 | 5,4–5,5 / 6,9–8,1 | 5,4 / 7,2–8,0 |
+| 0 | — | 1.36–1.37 | 4.29 | 1.4 / 1.5–1.6 | 4.3 / 4.5–4.6 |
+| 4 | direct | 1.56–1.57 | 4.49 | 1.6 / 1.8 | 4.5 / 4.7–4.8 |
+| 16 | direct | 2.09–2.13 | 5.02 | 2.1 / 2.4–3.3 | 5.0 / 5.2–5.3 |
+| 64 | direct | 4.19–4.20 | 7.16–7.18 | 5.4–5.5 / 7.1–7.8 | 7.2 / 7.7–9.2 |
+| 4 | copy, same frame | 1.37 | 4.29 | 1.4 / 1.5–1.6 | 4.3 / 4.5–4.6 |
+| 16 | copy, same frame | 1.38 | 4.29 | 1.4 / 1.8–2.0 | 4.3 / 4.5–4.7 |
+| 64 | copy, same frame | 1.36 | 4.29 | 5.4–5.5 / 7.1–7.2 | 5.4 / 7.1–7.6 |
+| 4 | copy, next frame | 1.37 | 4.29–4.30 | 1.4 / 1.5–1.6 | 4.3 / 4.5–4.6 |
+| 16 | copy, next frame | 1.38 | 4.29–4.30 | 1.4–1.5 / 1.8–2.6 | 4.3 / 4.4–4.5 |
+| 64 | copy, next frame | 1.38–1.39 | 4.30–4.31 | 5.4–5.5 / 6.9–8.1 | 5.4 / 7.2–8.0 |
 
-- **La GPU:** por la cola directa cada MB cuesta unos 0,04 ms (23 GB/s). Por la de copia, el
-  tiempo de GPU sube como mucho 0,03 ms, aunque el shader lea lo que se acaba de subir.
-- **Esperar un fotograma más no se nota:** con tres fotogramas en vuelo, leer en el mismo o en el
-  siguiente da los mismos tiempos en estos tamaños.
-- **El fotograma:** con 64 MB lo limita la CPU, que tarda unos 5,4 ms en escribir los datos. Ahí
-  aparecen los picos: el p99 llega a 1,1–1,5 veces el p50 (hasta 1,7 con 16 MB y carga física).
-- **Frente a H1:** emular la divergencia añade 2,9 ms a este fotograma; subir 64 MB por la cola
-  directa, 2,8–2,9 ms; subirlos por la de copia, casi nada en la GPU.
-- **Conclusión por ahora:** con una cola de copia, el streaming no domina. Lo que sí lo haría es
-  traducir al pie de la letra «la CPU escribe y la GPU lee», normal en memoria unificada.
+- **The GPU:** on the direct queue each MB costs about 0.04 ms (23 GB/s). On the copy queue, GPU
+  time goes up by at most 0.03 ms, even though the shader reads what was just uploaded.
+- **Waiting one more frame makes no difference:** with three frames in flight, reading in the same
+  frame or in the next gives the same times at these sizes.
+- **The frame:** with 64 MB the CPU is the limit, taking about 5.4 ms to write the data. That is
+  where spikes appear: the p99 reaches 1.1–1.5 times the p50 (up to 1.7 with 16 MB and the physical load).
+- **Compared with H1:** emulating divergence adds 2.9 ms to this frame; uploading 64 MB on the
+  direct queue, 2.8–2.9 ms; on the copy queue, almost nothing on the GPU.
+- **Conclusion so far:** with a copy queue, streaming does not dominate. What would is a literal
+  translation of "the CPU writes and the GPU reads", normal with unified memory.
 
-**Cómo se comprueba.** El shader suma cada tesela que lee y la CPU compara, fotograma a
-fotograma, con lo que tocaba ver: 8 417 280 teselas por ejecución y 0 mal en las cuatro, una de
-ellas con la capa de depuración (0 errores y 0 avisos). De nueve errores a propósito:
+**How it is checked.** The shader sums each tile it reads and the CPU compares, frame by frame,
+with what it should see: 8,417,280 tiles per run and 0 wrong in all four, one of them with the
+debug layer (0 errors and 0 warnings). Out of nine deliberate errors:
 
-- Cinco de datos (teselas traspuestas, sin copiar, con datos viejos, o rango u origen
-  desplazados) fallan en las 18 combinaciones que suben datos.
-- Leer antes de que acabe la copia, por quitar la espera o por leer un fotograma antes, falla
-  con 16 y 64 MB; con 4 MB la copia acaba antes de la lectura.
-- Compartir el búfer de subida entre fotogramas falla siempre por la cola directa. Por la de
-  copia no siempre se ve: la copia acaba antes de que la CPU lo sobrescriba.
-- Quitar la espera de «siguiente» no se ve a esta velocidad. Repitiendo seis veces cada copia
-  para que dure más que el fotograma, sí; y el búfer compartido, en todas las combinaciones.
+- Five in the data (tiles transposed, not copied, holding old data, or a shifted range or source)
+  fail in all 18 combinations that upload data.
+- Reading before the copy finishes, by removing the wait or by reading one frame earlier, fails
+  with 16 and 64 MB; with 4 MB the copy finishes before the read.
+- Sharing the upload buffer across frames always fails on the direct queue. On the copy queue it
+  is not always visible: the copy finishes before the CPU overwrites it.
+- Removing the wait in "next frame" is not visible at this speed. Repeating each copy six times so
+  that it outlasts the frame, it is; and so is the shared buffer, in all combinations.
 
 > [!NOTE]
-> Es sintético: el shader lee con `Load`, sin filtrado, mips ni texturas comprimidas; no hay
-> descompresión, y el fotograma es corto. No se ha ejecutado en WARP, donde no tendría sentido
-> medir PCIe.
+> It is synthetic: the shader reads with `Load`, without filtering, mips or compressed textures;
+> there is no decompression, and the frame is short. It was not run on WARP, where measuring PCIe
+> would make no sense.
 
-**Disco.** `--disk DIR` crea en esa carpeta un archivo de 2 GB con 32 768 teselas distintas, lo lee
-sin la caché de Windows y sin copias intermedias, del SSD al búfer de subida, y Windows lo borra al
-cerrarse. Son tres ejecuciones en un NVMe PCIe 3.0 (Crucial P3) con el 1 % libre. Lecturas al azar:
+**Disk.** `--disk DIR` creates a 2 GB file in that folder with 32,768 different tiles, reads it
+without the Windows cache and without intermediate copies, from the SSD to the upload buffer, and
+Windows deletes it on close. Three runs on a PCIe 3.0 NVMe drive (Crucial P3) with 1% free. Random reads:
 
-| Lote | ms, p50 / p99 | ms de CPU al pedirlo, p50 | GB/s |
+| Batch | ms, p50 / p99 | CPU ms to request it, p50 | GB/s |
 |---|---|---|---|
-| 1 lectura de 64 KB | 0,15–0,35 / 0,29–2,60 | 0,01–0,02 | 0,1–0,4 |
-| 64 de 64 KB (4 MB) | 1,38–1,41 / 1,79–1,92 | 0,42–0,48 | 2,9 |
-| 1024 de 64 KB (64 MB) | 19,79–20,12 / 20,76–22,80 | 8,31–8,59 | 2,8–3,4 |
-| 16 de 4 MB (64 MB) | 19,56–19,58 / 20,17–20,98 | 2,99–3,14 | 3,4 |
+| 1 read of 64 KB | 0.15–0.35 / 0.29–2.60 | 0.01–0.02 | 0.1–0.4 |
+| 64 of 64 KB (4 MB) | 1.38–1.41 / 1.79–1.92 | 0.42–0.48 | 2.9 |
+| 1024 of 64 KB (64 MB) | 19.79–20.12 / 20.76–22.80 | 8.31–8.59 | 2.8–3.4 |
+| 16 of 4 MB (64 MB) | 19.56–19.58 / 20.17–20.98 | 2.99–3.14 | 3.4 |
 
-El mismo fotograma de antes, a 60 fps (16,67 ms), con teselas al azar, la carga emulada y la cola
-de copia. «Tarde» cuenta los fotogramas que se pasan más de un 5 %, de 399:
+The same frame as before, at 60 fps (16.67 ms), with random tiles, the emulated load and the copy
+queue. "Late" counts frames more than 5% over, out of 399:
 
-| MB por fotograma | Origen | ms de CPU al pedir | ms de espera al disco, p50 / p99 | ms por fotograma, p50 / p99 | Tarde |
+| MB per frame | Source | CPU ms to request | ms waiting for the disk, p50 / p99 | ms per frame, p50 / p99 | Late |
 |---|---|---|---|---|---|
-| 4 | memoria | — | — | 16,7 / 16,7 | 0–1 |
-| 4 | disco, mismo fotograma | 0,5–0,6 | 0,9 / 1,2–1,3 | 16,7 / 16,7 | 0–1 |
-| 4 | disco, 2 fotogramas antes | 0,5 | 0,0 / 0,1 | 16,7 / 16,7 | 0 |
-| 16 | memoria | — | — | 16,7 / 16,7 | 0 |
-| 16 | disco, mismo fotograma | 2,1–2,3 | 2,8–2,9 / 3,5–3,6 | 16,7 / 16,7 | 0 |
-| 16 | disco, 2 fotogramas antes | 2,1 | 0,1–0,2 / 0,3 | 16,7 / 16,7 | 0 |
-| 48 | memoria | — | — | 16,7 / 16,7 | 0 |
-| 48 | disco, mismo fotograma | 6,5–6,6 | 8,3–8,5 / 9,8–10,0 | 16,7 / 16,7–18,1 | 2–6 |
-| 48 | disco, 2 fotogramas antes | 6,4–6,8 | 0,6 / 1,0–1,5 | 16,7 / 16,7 | 0–1 |
-| 64 | memoria | — | — | 16,7 / 16,7 | 0 |
-| 64 | disco, mismo fotograma | 8,9–9,0 | 10,9–11,0 / 12,3–13,0 | 20,6–20,7 / 22,4–22,9 | 399 |
-| 64 | disco, 2 fotogramas antes | 8,8–9,1 | 1,1–2,3 / 25,6–27,8 | 16,7 / 34,7–38,4 | 116–133 |
+| 4 | memory | — | — | 16.7 / 16.7 | 0–1 |
+| 4 | disk, same frame | 0.5–0.6 | 0.9 / 1.2–1.3 | 16.7 / 16.7 | 0–1 |
+| 4 | disk, 2 frames earlier | 0.5 | 0.0 / 0.1 | 16.7 / 16.7 | 0 |
+| 16 | memory | — | — | 16.7 / 16.7 | 0 |
+| 16 | disk, same frame | 2.1–2.3 | 2.8–2.9 / 3.5–3.6 | 16.7 / 16.7 | 0 |
+| 16 | disk, 2 frames earlier | 2.1 | 0.1–0.2 / 0.3 | 16.7 / 16.7 | 0 |
+| 48 | memory | — | — | 16.7 / 16.7 | 0 |
+| 48 | disk, same frame | 6.5–6.6 | 8.3–8.5 / 9.8–10.0 | 16.7 / 16.7–18.1 | 2–6 |
+| 48 | disk, 2 frames earlier | 6.4–6.8 | 0.6 / 1.0–1.5 | 16.7 / 16.7 | 0–1 |
+| 64 | memory | — | — | 16.7 / 16.7 | 0 |
+| 64 | disk, same frame | 8.9–9.0 | 10.9–11.0 / 12.3–13.0 | 20.6–20.7 / 22.4–22.9 | 399 |
+| 64 | disk, 2 frames earlier | 8.8–9.1 | 1.1–2.3 / 25.6–27.8 | 16.7 / 34.7–38.4 | 116–133 |
 
-- **El disco es el cuello de botella, no PCIe:** da 3,4 GB/s y PCIe, 23 GB/s.
-- **El límite:** a 60 fps caben unos 54 MB por fotograma. Con 48 casi todo llega a tiempo; con 64,
-  todos los fotogramas llegan tarde si se lee en el mismo. Sony anuncia 5,5 GB/s para la PS5.
-- **Pedir con antelación:** hacerlo 2 fotogramas antes quita casi toda la espera hasta 48 MB, a
-  cambio de acertar con 33 ms de adelanto. Con 64 MB llegan tarde menos, pero con tirones mayores:
-  p99 de 34,7–38,4 ms frente a 22,4–22,9. Probablemente el disco no atiende las peticiones en orden.
-- **La CPU también cuenta:** pedir 1024 lecturas cuesta 8,3–8,6 ms, unos 8 us cada una; con
-  lecturas de 4 MB, 3,0–3,1 ms. Aquí lo paga el hilo del fotograma.
-- **Frente a H1:** emular la divergencia añade 2,9 ms; leer 16 MB en el mismo fotograma, unos 5 ms
-  entre pedir y esperar. Desde disco, el streaming sí pesa más.
+- **The disk is the bottleneck, not PCIe:** it gives 3.4 GB/s and PCIe, 23 GB/s.
+- **The limit:** at 60 fps about 54 MB fit in a frame. With 48 almost everything arrives on time;
+  with 64, every frame is late when reading in the same one. Sony advertises 5.5 GB/s for the PS5.
+- **Requesting ahead:** doing it 2 frames earlier removes almost all the waiting up to 48 MB, at
+  the cost of guessing 33 ms in advance. With 64 MB fewer are late, but with bigger hitches: p99 of
+  34.7–38.4 ms versus 22.4–22.9. The disk probably does not serve the requests in order.
+- **The CPU counts too:** requesting 1024 reads costs 8.3–8.6 ms, about 8 us each; with 4 MB reads,
+  3.0–3.1 ms. Here the frame thread pays for it.
+- **Compared with H1:** emulating divergence adds 2.9 ms; reading 16 MB in the same frame, about
+  5 ms between requesting and waiting. From disk, streaming does weigh more.
 
-Cada ejecución comprueba 5 624 064 teselas, 0 mal en las cuatro (una con la capa de depuración, 0
-errores y 0 avisos). De seis errores a propósito:
+Each run checks 5,624,064 tiles, 0 wrong in all four (one with the debug layer, 0 errors and 0
+warnings). Out of six deliberate errors:
 
-- Cuatro de datos (tesela vecina, destino cambiado, un byte alterado o lecturas saltadas) fallan en
-  las 8 combinaciones con disco.
-- Esperar al disco después de enviar la copia falla siempre al leer en el mismo fotograma; con 2
-  de antelación, solo con 48 y 64 MB, porque con menos los datos ya habían llegado.
-- No dejar sitio en el anillo para las lecturas adelantadas no se ve a 60 fps, porque la copia
-  anterior ya ha acabado. Sin ritmo y repitiendo seis veces cada copia, falla con cualquier tamaño.
+- Four in the data (neighboring tile, swapped destination, one altered byte or skipped reads) fail
+  in all 8 combinations with disk.
+- Waiting for the disk after submitting the copy always fails when reading in the same frame; with
+  2 ahead, only with 48 and 64 MB, because with less the data had already arrived.
+- Leaving no room in the ring for reads made ahead is not visible at 60 fps, because the previous
+  copy has already finished. Unpaced and repeating each copy six times, it fails at any size.
 
-Quitar la marca que evita la caché de Windows sube la lectura de 4 MB a 6,0 GB/s: las cifras
-anteriores salen del SSD y no de la memoria.
+Removing the flag that bypasses the Windows cache raises 4 MB reads to 6.0 GB/s: the figures above
+come from the SSD and not from memory.
 
 > [!NOTE]
-> El archivo está recién escrito, y en un SSD QLC los datos antiguos pueden leerse más despacio. No
-> hay DirectStorage ni descompresión en GPU, y la segunda ejecución midió más lentas las lecturas
-> sueltas, seguramente por otra actividad. En un SSD externo por USB, que leía a 41 MB/s, se paró a
-> los 10 minutos sin acabar. Sin explicar: en una prueba sin ritmo de 60 fps, la carga física con 64
-> MB de disco subía de 1,35 a 2,3–2,5 ms de GPU, y la emulada apenas cambiaba.
+> The file was just written, and on a QLC SSD older data may read more slowly. There is no
+> DirectStorage or GPU decompression, and the second run measured slower single reads, probably
+> because of other activity. On an external USB SSD, reading at 41 MB/s, it was stopped after 10
+> minutes without finishing. Unexplained: in a test without the 60 fps pace, the physical load with
+> 64 MB from disk went from 1.35 to 2.3–2.5 ms of GPU, and the emulated one barely changed.
 
-## H3: texturas
+## H3: textures
 
-**Formatos BC.** `--bc` sube texturas comprimidas en bloques, las lee sin filtrar en un shader y compara los bits con
-una referencia de CPU: 262 144 bloques por formato (4 194 304 texeles). BC4 y BC5 cubren todos los
-pares de extremos con todos los índices; BC6H y BC7, todos los modos, incluidos los reservados. Tarda
-unos 3 segundos. El error es en 1/255 (1/127 con signo) frente a la interpolación ideal:
+**BC formats.** `--bc` uploads block-compressed textures, reads them unfiltered in a shader and compares the bits with
+a CPU reference: 262,144 blocks per format (4,194,304 texels). BC4 and BC5 cover every pair of
+endpoints with every index; BC6H and BC7, every mode, including the reserved ones. It takes about
+3 seconds. The error is in 1/255 (1/127 when signed) against ideal interpolation:
 
-| Formato | RTX: error máx. | RTX: a más de 1 | La RTX es idéntica a | WARP: error máx. | WARP: a más de 1 |
+| Format | RTX: max error | RTX: over 1 | The RTX is identical to | WARP: max error | WARP: over 1 |
 |---|---|---|---|---|---|
-| BC1 | 5,40 | 16,0 % | fórmula de NVIDIA de rgbcx | 1,65 | 8,0 % |
-| BC2 | 5,40 | 32,6 % | fórmula de NVIDIA de rgbcx | 1,65 | 15,7 % |
-| BC3 | 6,60 | 43,5 % | la misma, con la alfa ajustada aquí | 1,65 | 15,8 % |
-| BC4 UNORM | 6,75 | 21,7 % | modelo ajustado aquí | 0,003 | 0 % |
-| BC4 SNORM | 7,09 | 24,1 % | modelo ajustado aquí | 0,004 | 0 % |
-| BC5 UNORM | 6,75 | 38,6 % | modelo ajustado aquí | 0,003 | 0 % |
-| BC5 SNORM | 7,09 | 42,3 % | modelo ajustado aquí | 0,004 | 0 % |
-| BC6H UF16 y SF16 | **0** | 0 % | referencia exacta | **0** | 0 % |
-| BC7 | **0** | 0 % | referencia exacta | **0** | 0 % |
+| BC1 | 5.40 | 16.0% | NVIDIA formula from rgbcx | 1.65 | 8.0% |
+| BC2 | 5.40 | 32.6% | NVIDIA formula from rgbcx | 1.65 | 15.7% |
+| BC3 | 6.60 | 43.5% | the same, with the alpha fitted here | 1.65 | 15.8% |
+| BC4 UNORM | 6.75 | 21.7% | model fitted here | 0.003 | 0% |
+| BC4 SNORM | 7.09 | 24.1% | model fitted here | 0.004 | 0% |
+| BC5 UNORM | 6.75 | 38.6% | model fitted here | 0.003 | 0% |
+| BC5 SNORM | 7.09 | 42.3% | model fitted here | 0.004 | 0% |
+| BC6H UF16 and SF16 | **0** | 0% | exact reference | **0** | 0% |
+| BC7 | **0** | 0% | exact reference | **0** | 0% |
 
-«Idéntica» es el 100 % de los texeles, bit a bit, con los cuatro canales. Las fórmulas de NVIDIA y AMD
-son las que publica [rgbcx](https://github.com/richgel999/bc7enc_rdo/blob/master/rgbcx.cpp).
+"Identical" means 100% of the texels, bit by bit, with all four channels. The NVIDIA and AMD formulas
+are the ones published in [rgbcx](https://github.com/richgel999/bc7enc_rdo/blob/master/rgbcx.cpp).
 
-- **BC6H y BC7 no son un problema:** la especificación pide exactitud y los dos adaptadores la
-  cumplen, con una referencia escrita aparte.
-- **BC1 a BC5 sí dependen del fabricante:** en bloques al azar, la RTX se aparta hasta 7 pasos del
-  ideal, porque interpola con pesos aproximados. Para b, BC4 y BC5 usan 36, 72, 112, 144, 184 y 220
-  de 256 (el ideal es 36,6; 73,1; 109,7; 146,3; 182,9 y 219,4), o 48, 96, 160 y 208 con seis valores
-  (51,2; 102,4; 153,6 y 204,8). WARP trunca el ideal a 16 bits en BC4 UNORM.
-- **Frente a AMD:** con su fórmula de rgbcx, la RTX da otro valor en el 30,6 % de los texeles
-  de BC1 y el 46,2 % de los de BC2, hasta 4 pasos, y difiere en más de uno en el 10,0 % y el 20,3 %.
-- **Con extremos parecidos casi no se nota:** la diferencia con AMD no pasa de 1 paso si distan como
-  mucho 22 de 31 en rojo y azul, o 18 de 63 en verde.
-- **Un caso ambiguo:** con extremos con signo -127 y -128, el índice 7 vale 1 en la RTX y -1 en WARP,
-  según se saturen antes o después de compararlos. Ese par no cuenta en el veredicto.
+- **BC6H and BC7 are not a problem:** the specification demands exactness and both adapters meet it,
+  with a reference written separately.
+- **BC1 to BC5 do depend on the vendor:** on random blocks, the RTX is up to 7 steps away from the
+  ideal, because it interpolates with approximate weights. For b, BC4 and BC5 use 36, 72, 112, 144, 184
+  and 220 of 256 (the ideal is 36.6, 73.1, 109.7, 146.3, 182.9 and 219.4), or 48, 96, 160 and 208 with
+  six values (51.2, 102.4, 153.6 and 204.8). WARP truncates the ideal to 16 bits in BC4 UNORM.
+- **Compared with AMD:** with its formula from rgbcx, the RTX gives another value in 30.6% of BC1
+  texels and 46.2% of BC2 ones, by up to 4 steps, and differs by more than one in 10.0% and 20.3%.
+- **With similar endpoints it is barely noticeable:** the difference from AMD stays within 1 step if
+  they are at most 22 of 31 apart in red and blue, or 18 of 63 in green.
+- **One ambiguous case:** with signed endpoints -127 and -128, index 7 is 1 on the RTX and -1 on WARP,
+  depending on whether they are clamped before or after comparing. That pair is left out of the verdict.
 
-**Qué da PASS:** BC6H y BC7 idénticos a la referencia, y BC1 a BC5 a menos de 8 pasos del ideal, un
-margen propio que solo descarta errores gruesos. Los diez formatos pasan en la RTX y en WARP: 100
-ejecuciones iguales en la GPU y 3 en WARP, con 0 errores y 0 avisos de la capa de depuración.
+**What gives PASS:** BC6H and BC7 identical to the reference, and BC1 to BC5 within 8 steps of the
+ideal, a margin of our own that only rules out gross errors. All ten formats pass on the RTX and on
+WARP: 100 identical runs on the GPU and 3 on WARP, with 0 debug layer errors and 0 warnings.
 
-De 6323 errores metidos uno a uno en las tablas (particiones, anclas, pesos, modos, orden de los bits
-de BC6H y modelo de NVIDIA) se detectan 6264. Los 59 restantes no cambian ningún valor: 51 anclas que
-piden un bit fuera del bloque, que aquí vale cero, y 8 pesos de la alfa de BC3 que el redondeo
-absorbe. Otros ocho errores (siete en el programa y uno en el shader) dan FAIL en los dos adaptadores.
+Out of 6323 errors inserted one by one in the tables (partitions, anchors, weights, modes, BC6H bit
+order and NVIDIA model), 6264 are detected. The remaining 59 change no value: 51 anchors that ask for
+a bit outside the block, which is zero here, and 8 BC3 alpha weights absorbed by rounding. Eight more
+errors (seven in the program and one in the shader) give FAIL on both adapters.
 
 > [!NOTE]
-> Los bloques son al azar, no imágenes: exageran la distancia entre extremos. La fórmula de AMD no se
-> ha comprobado en una GPU AMD, ni se sabe cómo interpola la consola BC3, BC4 y BC5. No se han mirado
-> sRGB ni las texturas BC filtradas, y el modelo de NVIDIA solo se ha ajustado en esta RTX.
+> The blocks are random, not images: they exaggerate the distance between endpoints. AMD's formula was
+> not checked on an AMD GPU, and how the console interpolates BC3, BC4 and BC5 is unknown. sRGB
+> and filtered BC textures were not looked at, and the NVIDIA model was only fitted on this RTX.
 
-**Filtrado.** `--filter` filtra una textura de 64 x 64 con 7 niveles en coordenadas y LOD al azar, con
-los cinco modos de direccionamiento, y compara con la CPU: 262 144 muestras por combinación de
-formato, filtro y modo, unos 3 segundos. El error, máximo / medio, es en 1/256 del mayor texel que
-interviene, frente al filtrado ideal:
+**Filtering.** `--filter` filters a 64 x 64 texture with 7 levels at random coordinates and LODs, with
+all five addressing modes, and compares with the CPU: 262,144 samples per combination of format,
+filter and mode, about 3 seconds. The error, maximum / mean, is in 1/256 of the largest texel
+involved, against ideal filtering:
 
-| Formato | RTX, punto | RTX, bilineal | RTX, trilineal | Idéntica al modelo de la RTX | WARP, bilineal | WARP, trilineal |
+| Format | RTX, point | RTX, bilinear | RTX, trilinear | Identical to the RTX model | WARP, bilinear | WARP, trilinear |
 |---|---|---|---|---|---|---|
-| R8 UNORM | 0 | 1,38 / 0,10 | 1,84 / 0,22 | 100 % | 1,65 / 0,15 | 1,53 / 0,15 |
-| R16 UNORM | 0 | 1,41 / 0,10 | 1,89 / 0,20 | 100 % | 1,62 / 0,15 | 1,62 / 0,14 |
-| R16 FLOAT | 0 | 1,54 / 0,16 | 2,24 / 0,28 | 100 % | 1,89 / 0,23 | 2,00 / 0,19 |
-| R32 FLOAT | 0 | 1,56 / 0,17 | 2,38 / 0,28 | 100 % | 1,89 / 0,24 | 2,01 / 0,19 |
-| RGBA8 SRGB | 1,39 | 2,79 / 0,33 | 2,89 / 0,34 | 100 % | 1,81 / 0,19 | 1,72 / 0,18 |
+| R8 UNORM | 0 | 1.38 / 0.10 | 1.84 / 0.22 | 100% | 1.65 / 0.15 | 1.53 / 0.15 |
+| R16 UNORM | 0 | 1.41 / 0.10 | 1.89 / 0.20 | 100% | 1.62 / 0.15 | 1.62 / 0.14 |
+| R16 FLOAT | 0 | 1.54 / 0.16 | 2.24 / 0.28 | 100% | 1.89 / 0.23 | 2.00 / 0.19 |
+| R32 FLOAT | 0 | 1.56 / 0.17 | 2.38 / 0.28 | 100% | 1.89 / 0.24 | 2.01 / 0.19 |
+| RGBA8 SRGB | 1.39 | 2.79 / 0.33 | 2.89 / 0.34 | 100% | 1.81 / 0.19 | 1.72 / 0.18 |
 
-- **La diferencia es pequeña pero no nula:** con 8 bits para los pesos, solo el 41 % de los resultados
-  bilineales y el 22 % de los trilineales de la RTX son iguales al ideal (menos aún en sRGB).
-- **Cada adaptador redondea distinto:** la RTX redondea las coordenadas a 8 bits y WARP las trunca. El
-  59 % de los resultados bilineales de R8 y el 78 % de los trilineales cambian de uno a otro.
-- **La RTX, modelada bit a bit:** los pesos son enteros que siempre suman 256, repartidos primero entre
-  niveles, luego entre columnas y al final entre filas. Los UNORM se suman con 16 bits; los
-  flotantes, alineados al mayor exponente de cada nivel con 4 bits de más, y los empates van arriba.
-- **sRGB:** la RTX usa una tabla con 8 bits de mantisa que se aparta hasta 0,43 códigos de la fórmula;
-  WARP, 0,000. Si interviene algún texel de 0,125 o más, la suma no conserva nada por debajo de 2^-18. Se
-  comprobó aparte con otras 12 texturas, casi todas oscuras: 15,7 millones de muestras, todas idénticas.
+- **The difference is small but not zero:** with 8 bits for the weights, only 41% of the RTX's
+  bilinear results and 22% of its trilinear ones equal the ideal (even fewer in sRGB).
+- **Each adapter rounds differently:** the RTX rounds coordinates to 8 bits and WARP truncates them.
+  59% of the R8 bilinear results and 78% of the trilinear ones change from one to the other.
+- **The RTX, modeled bit by bit:** weights are integers that always add up to 256, split first between
+  levels, then between columns and finally between rows. UNORM values are summed with 16 bits;
+  floats, aligned to the largest exponent of each level with 4 extra bits, and ties go up.
+- **sRGB:** the RTX uses a table with 8 mantissa bits that is up to 0.43 codes away from the formula;
+  WARP, 0.000. If any texel of 0.125 or more takes part, the sum keeps nothing below 2^-18. This was checked
+  separately with another 12 textures, most of them dark: 15.7 million samples, all identical.
 
-**Qué da PASS:** no pasar de 4/256 en ninguna combinación, un margen propio. Las 15 combinaciones de
-formato y filtro pasan en la RTX y en WARP: 100 ejecuciones iguales en la GPU y 3 en WARP, con 0
-errores y 0 avisos de la capa de depuración. Al elegir un solo nivel no cuentan las muestras a menos
-de 1/256 del empate, donde WARP y la RTX toman niveles distintos.
+**What gives PASS:** staying within 4/256 in every combination, a margin of our own. All 15 combinations
+of format and filter pass on the RTX and on WARP: 100 identical runs on the GPU and 3 on WARP, with 0
+debug layer errors and 0 warnings. When choosing a single level, samples closer than 1/256 to the tie
+do not count, since WARP and the RTX take different levels there.
 
-De 17 errores a propósito (14 en la referencia y 3 en el shader), los 17 dan FAIL en los dos
-adaptadores. Otros 25 en el modelo de la RTX, como cambiar un redondeo o un bit, bajan todos del 100 %.
+Out of 17 deliberate errors (14 in the reference and 3 in the shader), all 17 give FAIL on both
+adapters. Another 25 in the RTX model, such as changing a rounding or a bit, all drop below 100%.
 
 > [!NOTE]
-> Solo texturas cuadradas de lado potencia de dos, valores positivos, un canal y LOD explícito. No se
-> han mirado las texturas BC con niveles ni cómo filtra AMD. El modelo es empírico, de esta RTX.
+> Only square power-of-two textures, positive values, one channel and explicit LOD. BC textures with
+> levels and how AMD filters were not looked at. The model is empirical, from this RTX.
 
-**LOD y anisótropo.** `--lod` usa una textura en la que cada nivel vale su número, así que lo que devuelve
-es el LOD elegido. Con 262 144 derivadas al azar por fila lo compara con la especificación de D3D11, que
-admite aproximaciones. Error en niveles:
+**LOD and anisotropy.** `--lod` uses a texture where each level holds its own number, so what it returns
+is the chosen LOD. With 262,144 random derivatives per row it compares it with the D3D11 specification,
+which allows approximations. Error in levels:
 
-| Anisotropía máxima | RTX: máx. / medio | RTX frente a su modelo: máx. | RTX: a 4/256 o menos del modelo | WARP: máx. / medio |
+| Maximum anisotropy | RTX: max / mean | RTX against its model: max | RTX: within 4/256 of the model | WARP: max / mean |
 |---|---|---|---|---|
-| 1 (trilineal) | 0,534 / 0,055 | 0,008 | 100 % | 0,003 / 0,001 |
-| 2 | 0,659 / 0,100 | 0,068 | 99,99 % | 0,003 / 0,001 |
-| 4 | 0,710 / 0,117 | 0,079 | 99,61 % | 0,003 / 0,001 |
-| 8 | 0,738 / 0,125 | 0,094 | 99,98 % | 0,003 / 0,001 |
-| 16 | 0,744 / 0,120 | 0,094 | 99,97 % | 0,003 / 0,001 |
+| 1 (trilinear) | 0.534 / 0.055 | 0.008 | 100% | 0.003 / 0.001 |
+| 2 | 0.659 / 0.100 | 0.068 | 99.99% | 0.003 / 0.001 |
+| 4 | 0.710 / 0.117 | 0.079 | 99.61% | 0.003 / 0.001 |
+| 8 | 0.738 / 0.125 | 0.094 | 99.98% | 0.003 / 0.001 |
+| 16 | 0.744 / 0.120 | 0.094 | 99.97% | 0.003 / 0.001 |
 
-- **La RTX se aparta hasta 0,74 niveles; WARP, nada apreciable.** La RTX estima la longitud como el lado
-  mayor más 11/32 del menor, y mira también las diagonales (por 11/16).
-- **Con anisótropo, además, estrecha la mezcla entre niveles:** la pendiente es 1,5 con anisotropía 2, 1,75
-  con 4 y 2 con 8 o 16. Con 8 o 16, la mitad de los LOD usan un solo nivel. Es el comportamiento de la
-  «optimización trilineal» del driver de NVIDIA, que seguramente se puede desactivar en su panel.
-- **Derivadas automáticas:** `Sample` en compute da exactamente lo mismo que `SampleGrad` en los dos.
-- **La huella de la RTX es una caja:** tomas a un texel de distancia, tantas como el ancho redondeado a
-  par, y las dos de los extremos con el peso que falte (error de 0,002 como mucho). WARP toma siempre el
-  máximo de muestras en una huella algo más estrecha, y difiere de la caja hasta en 0,056.
+- **The RTX is up to 0.74 levels away; WARP, nothing noticeable.** The RTX estimates length as the longer
+  side plus 11/32 of the shorter one, and also looks at the diagonals (times 11/16).
+- **With anisotropy it also narrows the blend between levels:** the slope is 1.5 with anisotropy 2, 1.75
+  with 4 and 2 with 8 or 16. With 8 or 16, half of the LODs use a single level. This is the behavior of
+  the NVIDIA driver's "trilinear optimization", which can probably be turned off in its panel.
+- **Automatic derivatives:** `Sample` in compute gives exactly the same as `SampleGrad` on both.
+- **The RTX footprint is a box:** samples one texel apart, as many as the width rounded to even, and the
+  two at the ends with the weight that is missing (error of 0.002 at most). WARP always takes the maximum
+  number of samples in a slightly narrower footprint, and differs from the box by up to 0.056.
 
-**Qué da PASS:** no pasar de 1 nivel frente a la especificación, derivadas automáticas iguales y pesos que
-sumen 1 dentro de la huella; los márgenes son propios. Pasan los dos: 100 ejecuciones iguales en la GPU
-y 3 en WARP, con 0 errores y 0 avisos de la capa de depuración. Los 14 errores a propósito (10 en la
-referencia y 4 en el shader) dan FAIL en los dos, y otros 9 en el modelo de la RTX empeoran el parecido.
+**What gives PASS:** staying within 1 level of the specification, equal automatic derivatives and weights
+that add up to 1 inside the footprint; the margins are our own. Both pass: 100 identical runs on the GPU
+and 3 on WARP, with 0 debug layer errors and 0 warnings. All 14 deliberate errors (10 in the reference
+and 4 in the shader) give FAIL on both, and another 9 in the RTX model make the match worse.
 
 > [!NOTE]
-> El modelo es empírico, de esta RTX con los ajustes actuales de su driver. La huella solo se ha mirado en
-> horizontal y en el nivel 0, y las derivadas automáticas, en compute y no en píxeles. No se sabe qué hace
-> AMD.
+> The model is empirical, from this RTX with the current settings of its driver. The footprint was only
+> looked at horizontally and on level 0, and automatic derivatives, in compute and not in pixels. What
+> AMD does is unknown.
 
-**Coste de imitar a otra GPU.** Si hace falta el BC1 de AMD bit a bit, el hardware de la RTX no sirve.
-`--emulate` mide las salidas: decodificar y filtrar en el shader, decodificar al cargar a RGBA8, que
-ocupa 8 veces más, o pasarlo a BC7, que ocupa el doble. Son 1024 x 1024 hilos con 16 muestras bilineales cada uno, de una textura BC1, con
-coordenadas seguidas o al azar. Milisegundos, p50 de tres ejecuciones en la RTX:
+**Cost of imitating another GPU.** If AMD's BC1 is needed bit by bit, the RTX hardware is no use.
+`--emulate` measures the ways out: decoding and filtering in the shader, decoding to RGBA8 on load,
+which takes 8 times the memory, or turning it into BC7, which takes twice. It runs 1024 x 1024 threads with 16 bilinear samples each, from a BC1
+texture, with consecutive or random coordinates. Milliseconds, p50 of three runs on the RTX:
 
-| Variante | Iguales a la CPU, RTX | Iguales a la CPU, WARP | 2048², seguidas | 2048², al azar | 8192², seguidas | 8192², al azar |
+| Variant | Equal to the CPU, RTX | Equal to the CPU, WARP | 2048², consecutive | 2048², random | 8192², consecutive | 8192², random |
 |---|---|---|---|---|---|---|
-| Solo coordenadas | — | — | 0,015–0,018 | 0,036–0,041 | 0,016 | 0,036 |
-| Hardware, BC1 | 100 % | 21–26 % | 0,044–0,049 | 0,444–0,481 | 0,044–0,045 | 0,462 |
-| Hardware, RGBA8 con el BC1 de AMD | 100 % | 22–27 % | 0,046 | 0,587–0,589 | 0,046 | **4,71–4,93** |
-| Hardware, BC1 pasado a BC7 (aproximado) | 100 % | 26–34 % | 0,045 | 0,494–0,498 | 0,045 | 1,96–2,12 |
-| Filtro en el shader | 100 % | 67 % | 0,121–0,122 | 0,457–0,530 | 0,120–0,121 | 0,468–0,556 |
-| BC1 y filtro en el shader, NVIDIA (sin optimizar) | 100 % | **100 %** | 0,376–0,378 | 0,453–0,543 | 0,374–0,377 | 0,469–0,565 |
-| BC1 y filtro en el shader, AMD | 100 % | **100 %** | 0,286–0,287 | 0,549–0,552 | 0,284–0,286 | 0,566–0,571 |
-| Igual, con bloques preparados (el doble de memoria) | 100 % | **100 %** | 0,204 | 0,600–0,607 | 0,203–0,206 | 2,05–2,13 |
+| Coordinates only | — | — | 0.015–0.018 | 0.036–0.041 | 0.016 | 0.036 |
+| Hardware, BC1 | 100% | 21–26% | 0.044–0.049 | 0.444–0.481 | 0.044–0.045 | 0.462 |
+| Hardware, RGBA8 with AMD's BC1 | 100% | 22–27% | 0.046 | 0.587–0.589 | 0.046 | **4.71–4.93** |
+| Hardware, BC1 turned into BC7 (approximate) | 100% | 26–34% | 0.045 | 0.494–0.498 | 0.045 | 1.96–2.12 |
+| Filter in the shader | 100% | 67% | 0.121–0.122 | 0.457–0.530 | 0.120–0.121 | 0.468–0.556 |
+| BC1 and filter in the shader, NVIDIA (not optimized) | 100% | **100%** | 0.376–0.378 | 0.453–0.543 | 0.374–0.377 | 0.469–0.565 |
+| BC1 and filter in the shader, AMD | 100% | **100%** | 0.286–0.287 | 0.549–0.552 | 0.284–0.286 | 0.566–0.571 |
+| Same, with prepared blocks (twice the memory) | 100% | **100%** | 0.204 | 0.600–0.607 | 0.203–0.206 | 2.05–2.13 |
 
-- **Se puede imitar exacto:** el shader da lo mismo que la CPU en los dos adaptadores, y con la fórmula
-  de NVIDIA, lo mismo que el hardware de la RTX. En WARP el hardware no, porque filtra de otra forma.
-- **Con coordenadas seguidas cuesta x5,8–6,5:** 1000 millones de muestras pasan de 2,6–2,9 ms a 17 ms.
-  Filtrar en el shader sin decodificar, x2,5–2,8.
-- **Cómo se ha optimizado:** la primera versión tardaba 0,387 ms (x7,9–8,8). Empaquetar los canales de dos
-  en dos y mirar los pesos en una tabla la baja un 26 %. No ayudan `Gather` ni las ramas para cuando los
-  cuatro texeles caen en un bloque. Guardar los extremos ya en 8 bits la deja en x4,1–4,7, con el doble
-  de memoria.
-- **Al azar manda la memoria:** imitarlo cuesta como mucho x1,3. Decodificar a RGBA8 sale gratis si la
-  textura cabe en la caché de la GPU; si no cabe (8192², 256 MB), x10–11. Los bloques preparados de esa
-  textura (64 MB) tampoco caben, y cuestan x4,4–4,6.
-- **Pasar BC1 a BC7 al cargar:** con índices de 2 bits, BC7 usa los mismos pesos que la fórmula de AMD y
-  el hardware lo decodifica exacto. Cuesta lo mismo que el BC1 normal con coordenadas seguidas y ocupa
-  el doble; al azar en 8192², que así son 64 MB, x4,3–4,7. No es exacto, pero se acerca mucho en los
-  bloques de 4 colores:
+- **It can be imitated exactly:** the shader gives the same as the CPU on both adapters and, with the
+  NVIDIA formula, the same as the RTX hardware. On WARP the hardware does not, because it filters
+  differently.
+- **With consecutive coordinates it costs x5.8–6.5:** 1000 million samples go from 2.6–2.9 ms to 17 ms.
+  Filtering in the shader without decoding, x2.5–2.8.
+- **How it was optimized:** the first version took 0.387 ms (x7.9–8.8). Packing channels in pairs and
+  looking the weights up in a table cuts it by 26%. `Gather` does not help, nor do branches for when all
+  four texels fall in one block. Keeping the endpoints already in 8 bits leaves it at x4.1–4.7, with
+  twice the memory.
+- **With random ones, memory rules:** imitating it costs x1.3 at most. Decoding to RGBA8 is free if the
+  texture fits in the GPU cache; if it does not (8192², 256 MB), x10–11. The prepared blocks of that
+  texture (64 MB) do not fit either, and cost x4.4–4.6.
+- **Turning BC1 into BC7 on load:** with 2-bit indices, BC7 uses the same weights as AMD's formula and the
+  hardware decodes it exactly. It costs the same as plain BC1 with consecutive coordinates and takes twice
+  the memory; random in 8192², which is then 64 MB, x4.3–4.7. It is not exact, but it comes very close in
+  4-color blocks:
 
-| Bloques (al azar) | Cuántos | BC1 en hardware: texeles distintos de AMD | > 1 paso | máx. | BC7: distintos | > 1 paso | máx. | Bloques exactos |
+| Blocks (random) | How many | BC1 in hardware: texels different from AMD | > 1 step | max | BC7: different | > 1 step | max | Exact blocks |
 |---|---|---|---|---|---|---|---|---|
-| 4 colores | 128 813 | 46,2 % | 20,3 % | 4 | 36,1 % | **0 %** | **1** | 20,6 % |
-| 3 colores | 1348 | 21,0 % | 0 % | 1 | 56,3 % | 2,1 % | 8 | 3,4 % |
-| 3 colores y transparencia | 131 983 | 15,4 % | 0 % | 1 | 93,2 % | 50,2 % | 255 | 0 % |
+| 4 colors | 128,813 | 46.2% | 20.3% | 4 | 36.1% | **0%** | **1** | 20.6% |
+| 3 colors | 1348 | 21.0% | 0% | 1 | 56.3% | 2.1% | 8 | 3.4% |
+| 3 colors and transparency | 131,983 | 15.4% | 0% | 1 | 93.2% | 50.2% | 255 | 0% |
 
-- **Cuándo sirve:** para texturas opacas con todos los bloques de 4 colores. Los de 3 colores ya salen a
-  1 paso como mucho en la RTX, y en BC7 empeoran: no hay peso 1/2 ni un color negro transparente aparte.
-- **Un detalle del filtro:** en texturas de más de 4096, la RTX trunca la coordenada a 1/256 de texel
-  en vez de redondearla (comprobado a mano hasta 16384).
+- **When it is useful:** for opaque textures whose blocks all have 4 colors. The 3-color ones already come
+  out within 1 step on the RTX, and they get worse in BC7: there is no 1/2 weight nor a separate
+  transparent black.
+- **A detail of the filter:** in textures larger than 4096, the RTX truncates the coordinate to 1/256
+  of a texel instead of rounding it (checked by hand up to 16384).
 
-De 25 errores a propósito en el shader, los 25 dan FAIL en los dos adaptadores. Diez ejecuciones en la
-GPU y tres en WARP dan los mismos resultados, con 0 errores y 0 avisos de la capa de depuración. El paso a BC7 da PASS si en
-los bloques de 4 colores no pasa de 1 paso y al menos uno de cada cinco sale exacto. De 17 errores a
-propósito en él, se detectan 15; los otros dos no cambian nada en esos bloques.
+Out of 25 deliberate errors in the shader, all 25 give FAIL on both adapters. Ten runs on the GPU and
+three on WARP give the same results, with 0 debug layer errors and 0 warnings. The step to BC7 gives PASS if 4-color
+blocks stay within 1 step and at least one in five comes out exact. Out of 17 deliberate errors in it, 15
+are detected; the other two change nothing in those blocks.
 
 > [!NOTE]
-> Solo hay BC1 bilineal, con el filtro de la RTX, porque el de AMD no es público. Las medidas al azar
-> varían entre ejecuciones y no se mide el paso de decodificar, preparar o pasar a BC7 al cargar. Al medir había otras
-> aplicaciones usando la gráfica.
+> There is only bilinear BC1, with the RTX filter, because AMD's is not public. Random measurements vary
+> between runs, and the step of decoding, preparing or turning into BC7 on load is not measured. Other applications were
+> using the graphics card while measuring.
 
-## Las tres juntas
+## All three together
 
-`--frame` mete en un mismo fotograma ondas con divergencia (150 dispatches), muestreo bilineal de BC1
-(55, con coordenadas seguidas) y 48 MB de texturas nuevas que otro shader lee. Sin imitar nada, las
-ondas y el muestreo tardan parecido, unos 2,5 ms. Milisegundos de GPU en la RTX, seis ejecuciones de 400
-fotogramas con otras aplicaciones usando la gráfica; «suma» es el fotograma sin imitar más lo que añade cada parte por separado:
+`--frame` puts waves with divergence (150 dispatches), bilinear BC1 sampling (55, with consecutive
+coordinates) and 48 MB of new textures read by another shader into the same frame. Without imitating
+anything, waves and sampling take about the same, some 2.5 ms. GPU milliseconds on the RTX, six runs
+of 400 frames with other applications using the card; "sum" is the frame without imitation plus what each part adds on its own:
 
-| Ondas (H1) | Muestreo (H3) | Streaming (H2) | p50 | p99 | Suma |
+| Waves (H1) | Sampling (H3) | Streaming (H2) | p50 | p99 | Sum |
 |---|---|---|---|---|---|
-| físicas | hardware | nada | 5,21–5,52 | 5,9–6,9 | — |
-| emuladas | hardware | nada | 11,39–12,10 | 12,3–13,4 | — |
-| físicas | en el shader | nada | 18,87–19,87 | 20,4–21,4 | — |
-| emuladas | en el shader | nada | 25,16–26,53 | 26,8–29,4 | 24,9–26,5 |
-| físicas | hardware | cola directa | 7,26–7,97 | 8,2–9,4 | — |
-| emuladas | hardware | cola directa | 13,62–14,69 | 14,8–15,9 | 13,5–14,7 |
-| físicas | en el shader | cola directa | 21,19–21,88 | 23,0–24,1 | 21,2–22,2 |
-| emuladas | en el shader | cola directa | 27,25–28,63 | 28,4–30,4 | 27,4–29,0 |
-| físicas | hardware | cola de copia | 5,29–5,52 | 6,3–7,4 | — |
-| emuladas | hardware | cola de copia | 11,46–12,30 | 12,6–14,7 | 11,3–12,3 |
-| físicas | en el shader | cola de copia | 19,10–20,01 | 20,6–21,9 | 18,8–19,9 |
-| emuladas | en el shader | cola de copia | 25,44–26,34 | 26,6–28,2 | 24,8–26,7 |
+| physical | hardware | nothing | 5.21–5.52 | 5.9–6.9 | — |
+| emulated | hardware | nothing | 11.39–12.10 | 12.3–13.4 | — |
+| physical | in the shader | nothing | 18.87–19.87 | 20.4–21.4 | — |
+| emulated | in the shader | nothing | 25.16–26.53 | 26.8–29.4 | 24.9–26.5 |
+| physical | hardware | direct queue | 7.26–7.97 | 8.2–9.4 | — |
+| emulated | hardware | direct queue | 13.62–14.69 | 14.8–15.9 | 13.5–14.7 |
+| physical | in the shader | direct queue | 21.19–21.88 | 23.0–24.1 | 21.2–22.2 |
+| emulated | in the shader | direct queue | 27.25–28.63 | 28.4–30.4 | 27.4–29.0 |
+| physical | hardware | copy queue | 5.29–5.52 | 6.3–7.4 | — |
+| emulated | hardware | copy queue | 11.46–12.30 | 12.6–14.7 | 11.3–12.3 |
+| physical | in the shader | copy queue | 19.10–20.01 | 20.6–21.9 | 18.8–19.9 |
+| emulated | in the shader | copy queue | 25.44–26.34 | 26.6–28.2 | 24.8–26.7 |
 
-- **Los costes se suman:** con la gráfica libre y el shader sin optimizar, el total no se apartaba más
-  de un 1,2 % de la suma de las partes. En estas seis, con ruido, hasta un 8,3 %, sin tendencia clara.
-- **A igual trabajo de partida, pesan las texturas imitadas:** añaden 13,5–14,6 ms (19,6 sin
-  optimizar), las ondas 6,0–6,8 y subir 48 MB, 1,9–2,7 por la cola directa y casi nada por la de copia.
-- **Pero no siempre hacen falta:** las ondas emuladas son necesarias para que el resultado sea correcto.
-  Imitar texturas solo lo es para igualar bit a bit BC1 a BC5; BC6H y BC7 ya salen exactas.
-- **Por cada milisegundo afectado:** las ondas de esta prueba pasan a 3,6 ms (de 1,2 a 8,8 en otras
-  variantes) y el muestreo imitado a unos 6, aunque con coordenadas al azar casi no cambia. El streaming
-  depende de los MB, no del fotograma.
-- **Conclusión por ahora:** con streaming por la cola de copia y las texturas del hardware, lo que más
-  pesa es H1. Desde disco manda H2 al pasar de 48 MB por fotograma, y si se exige igualdad bit a bit
-  en BC1 a BC5, manda H3.
+- **The costs add up:** with the card free and the shader not optimized, the total stayed within 1.2%
+  of the sum of the parts. In these six, with noise, up to 8.3%, with no clear trend.
+- **For the same starting work, imitated textures weigh the most:** they add 13.5–14.6 ms (19.6
+  not optimized), waves 6.0–6.8 and uploading 48 MB, 1.9–2.7 on the direct queue and almost nothing on the copy queue.
+- **But they are not always needed:** emulated waves are necessary for the result to be correct.
+  Imitating textures is only so to match BC1 to BC5 bit by bit; BC6H and BC7 already come out exact.
+- **For each millisecond affected:** the waves in this test become 3.6 ms (from 1.2 to 8.8 in other
+  variants) and imitated sampling about 6, although with random coordinates it barely changes. Streaming
+  depends on the MB, not on the frame.
+- **Conclusion so far:** with streaming on the copy queue and hardware textures, H1 weighs the most.
+  From disk, H2 rules beyond 48 MB per frame, and if BC1 to BC5 must match bit by bit, H3 rules.
 
-Cada combinación comprueba los tres resultados: las teselas que vio el shader, lo que escribieron las
-ondas y lo que salió del muestreo. Las 12 pasan en las seis ejecuciones y en otra con la capa de
-depuración (0 errores y 0 avisos). De siete errores a propósito, los siete dan FAIL.
+Each combination checks all three results: the tiles the shader saw, what the waves wrote and what came
+out of the sampling. All 12 pass in the six runs and in another with the debug layer (0 errors and 0 warnings). Out
+of seven deliberate errors, all seven give FAIL.
 
 > [!NOTE]
-> Qué parte de un fotograma real hay de cada cosa no se sabe: es sintético y solo de cómputo. Las ondas
-> son un caso intermedio (divergencia en grupos de 64) y el streaming sale de memoria, no de disco. No se ha ejecutado en WARP.
+> How much of each there is in a real frame is unknown: this is synthetic and compute only. The waves
+> are a middle case (divergence in groups of 64) and streaming comes from memory, not from disk. It was not run on WARP.
 
-## Conformidad de imagen
+## Image conformance
 
-**Rasterizado.** `--raster` dibuja triángulos sin render target: el pixel shader apunta en un búfer qué
-triángulo le ha llegado, sus muestras cubiertas, los valores interpolados y las derivadas. La CPU repite
-las cuentas con enteros. Son 8 imágenes de 1024 x 1024 por fila (2 en el recorte), unos 10 segundos:
+**Rasterization.** `--raster` draws triangles without a render target: the pixel shader writes into a
+buffer which triangle it got, its covered samples, the interpolated values and the derivatives. The CPU
+repeats the math with integers. It is 8 images of 1024 x 1024 per row (2 for clipping), about 10 seconds:
 
-| Caso | Píxeles dibujados | Mal, RTX | Mal, WARP | Error máx. al interpolar, RTX | WARP |
+| Case | Pixels drawn | Wrong, RTX | Wrong, WARP | Max interpolation error, RTX | WARP |
 |---|---|---|---|---|---|
-| Triángulos al azar | 645 335 | **0** | **0** | 2,1e-5 | 2,0e-3 |
-| Malla de 8192 triángulos | 8 388 608 | **0** | **0** | 1,9e-6 | 9,7e-5 |
-| Vértices en 1/1024 de píxel | 645 361 | **0** | **0** | 1,3e-5 | 1,6e-3 |
-| Triángulos enormes, de -4096 a 4096 píxeles | 8 388 608 | **0** | 135, todos junto a un borde | — | — |
-| Recorte por z y por detrás de la cámara | 2 097 152 | 56, todos junto a un borde | 70, todos junto a un borde | — | — |
-| Líneas, sin los extremos | 97 506 columnas | **0** | **0** | — | — |
-| 4 muestras por píxel | 782 929 | **0** | **0** | — | — |
-| 8 muestras por píxel | 823 285 | **0** | **0** | — | — |
+| Random triangles | 645,335 | **0** | **0** | 2.1e-5 | 2.0e-3 |
+| Mesh of 8192 triangles | 8,388,608 | **0** | **0** | 1.9e-6 | 9.7e-5 |
+| Vertices at 1/1024 of a pixel | 645,361 | **0** | **0** | 1.3e-5 | 1.6e-3 |
+| Huge triangles, from -4096 to 4096 pixels | 8,388,608 | **0** | 135, all next to an edge | — | — |
+| Clipping by z and behind the camera | 2,097,152 | 56, all next to an edge | 70, all next to an edge | — | — |
+| Lines, without the ends | 97,506 columns | **0** | **0** | — | — |
+| 4 samples per pixel | 782,929 | **0** | **0** | — | — |
+| 8 samples per pixel | 823,285 | **0** | **0** | — | — |
 
-- **Qué píxeles se dibujan es exacto:** regla de arriba-izquierda, vértices a 1/256 de píxel y posiciones
-  estándar de las muestras. Aquí no hay nada que imitar, siempre que la otra GPU siga las mismas reglas.
-- **El recorte mueve un poco los bordes:** seguramente porque al cortar un triángulo salen vértices nuevos
-  que se vuelven a redondear. Todos los píxeles distintos están a 1/32 de píxel o menos de un borde. Con
-  triángulos enormes, la RTX sale exacta, como si no recortara, y WARP no.
-- **La malla no tiene huecos ni solapes:** cada píxel se dibuja exactamente una vez.
-- **Los vértices se redondean al par en los empates** en los dos adaptadores, como la referencia de la
-  especificación: 0 píxeles mal, frente a 178 si se redondea hacia arriba y 496 si se trunca.
-- **La interpolación no es exacta ni igual:** los valores son aproximados. La RTX se queda en 2e-5 y WARP
-  en 2e-3, los dos en triángulos al azar, que incluyen algunos muy finos.
+- **Which pixels are drawn is exact:** top-left rule, vertices at 1/256 of a pixel and standard sample
+  positions. There is nothing to imitate here, as long as the other GPU follows the same rules.
+- **Clipping moves the edges a little:** surely because cutting a triangle creates new vertices that are
+  rounded again. All the different pixels are within 1/32 of a pixel of an edge. With huge triangles, the
+  RTX comes out exact, as if it did not clip, and WARP does not.
+- **The mesh has no gaps or overlaps:** each pixel is drawn exactly once.
+- **Vertices are rounded to even on ties** on both adapters, like the reference in the specification: 0
+  wrong pixels, versus 178 rounding up and 496 truncating.
+- **Interpolation is neither exact nor equal:** the values are approximate. The RTX stays at 2e-5 and
+  WARP at 2e-3, both in random triangles, which include some very thin ones.
 
-**Qué da PASS:** ni un píxel mal (en los enormes y el recorte, ninguno a más de 1/32 de un borde) y la
-interpolación (con y sin perspectiva, z, w y derivadas) a menos de 1/256, márgenes propios. Pasan los dos:
-20 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de depuración. De 35
-errores a propósito (26 en la referencia o el programa y 9 en los shaders), los 35 dan FAIL en los dos.
-
-> [!NOTE]
-> Ni rasterizado conservador, ni las 16 muestras, ni los extremos de las líneas, ni los planos de recorte
-> propios. No se sabe qué hace AMD al interpolar ni si redondea los vértices igual.
-
-**Salida.** `--output` escribe colores y profundidades conocidos y compara lo que queda guardado, la mezcla
-y la prueba de profundidad, con 262 144 píxeles por fila. La [especificación de D3D11](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm) admite 0,6
-pasos al pasar a enteros (0,5 es el redondeo ideal) y pide truncar al perder precisión en flotantes.
-Pasos máximos frente al ideal:
-
-| Formato | RTX | WARP |
-|---|---|---|
-| RGBA8 UNORM | 0,562 | 0,500 |
-| RGBA8 SRGB | 0,600 | **0,843** |
-| RGB10A2 UNORM | 0,562 | 0,500 |
-| R16 UNORM | 0,562 | 0,502 |
-| R8 SNORM | 0,562 | 0,500 |
-| RGBA16 FLOAT y R11G11B10 FLOAT | truncan, 100 % | truncan, 100 % |
-| R32 FLOAT y D32 FLOAT | exactos | exactos |
-| D16 UNORM | 0,561 | 0,502 |
-| D24 UNORM | 0,563 | **0,750** |
-
-| Mezcla: pasos máximos | RTX: suma, resta y mínimo | RTX: alfa | RTX: producto | WARP, todas |
-|---|---|---|---|---|
-| RGBA8 UNORM | 0,56 | 1,34 | 1,05 | 0,50 |
-| RGB10A2 UNORM | 0,55 | 1,35 | 1,04 | 0,50 |
-| RGBA8 SRGB, en 1/255 lineal | 1,29–3,15 | 3,15 | 3,48 | 1,13–1,15 |
-| RGBA16 FLOAT, del mayor operando | 0,97–1,47 | 2,25 | 1,45 | 0,97–1,00 |
-
-| Resolver MSAA: pasos máximos | RTX, 4 muestras | RTX, 8 muestras | WARP, 4 | WARP, 8 |
-|---|---|---|---|---|
-| RGBA8 UNORM | 0,50 | 0,50 | 0,50 | 0,50 |
-| RGBA8 SRGB | 1,77 | 1,40 | 0,76 | 0,58 |
-| RGBA16 FLOAT, de 1/1024 | 0,25 | 0,25 | 0,25 | 0,38 |
-
-- **Resolver MSAA es la media redondeada:** en RGBA8, exacta salvo hacia qué lado caen los empates. En sRGB se
-  promedia en lineal en los dos, y la RTX se aparta hasta 1,77 pasos.
-- **La RTX cumple la especificación en todo, apurando el margen:** redondea 1/16 de paso antes o después de lo
-  ideal. Así que el 2,8 % de los valores de una rampa en RGBA8 no salen iguales a los de WARP.
-- **La mezcla se nota más:** con alfa en RGBA8, el 84,1 % de los resultados de la RTX son los ideales, y
-  en sRGB el 80,9 %. La especificación solo pide calcular con la precisión del formato o más.
-- **WARP no cumple en cuatro filas:** las dos de sRGB, D24 y los NaN en SNORM, que no pasan a 0.
-- **La prueba de profundidad es exacta en los dos** con los valores ya convertidos: 0 píxeles mal con `<`,
-  `<=`, `=` y `>`, aunque la segunda pasada se aparte poquísimo de la primera.
-
-**Cómo lo hace la RTX, bit a bit.** El programa compara cada resultado con un modelo ajustado a lo que
-devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 20 de mezcla y las 3 de
-profundidad:
-
-- **A enteros:** trunca el valor a 4 bits más que el formato y de ahí va al más cercano, con los empates hacia
-  abajo. El alfa de 2 bits sale del código de 10, y en sRGB usa una tabla de 255 umbrales.
-- **D24:** lo exacto sería `z·2^24 - z`, redondeado. Hasta 0,5, la `z` que se resta va truncada a 4 bits.
-- **Mezcla en enteros:** primero convierte el color y el alfa al formato, y luego mezcla con enteros
-  redondeando. Por eso con alfa se aparta hasta 1,35 pasos.
-- **Mezcla en sRGB:** codifica el color a 8 bits, lo vuelve a leer con su tabla, mezcla con flotantes de 16 bits
-  y codifica el resultado.
-- **Mezcla en RGBA16 FLOAT:** trunca el color y el alfa a 16 bits, y redondea 1 - alfa al más cercano. Cada
-  producto se trunca a 2 bits más que el mayor, con una marca si ha perdido algo, y la suma va al par.
-
-Las dos tablas de sRGB se miden en el propio adaptador al empezar. WARP no se parece a este modelo: por
-ejemplo, con alfa en RGBA8 coincide en el 84 %.
-
-**Qué da PASS:** 0,6 pasos en los formatos enteros, truncar en los flotantes, los NaN donde tocan, la
-profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. La RTX pasa las 45 filas y
-WARP, 41. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
-depuración. De 29 errores a propósito se detectan 28; el otro solo cambia una columna informativa. De
-otros 31 en el modelo de la RTX, 30 bajan del 100 % en alguna fila; el otro da siempre lo mismo.
+**What gives PASS:** not a single wrong pixel (in the huge ones and clipping, none more than 1/32 from an
+edge) and interpolation (with and without perspective, z, w and derivatives) within 1/256, margins of our
+own. Both pass: 20 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out
+of 35 deliberate errors (26 in the reference or the program and 9 in the shaders), all 35 give FAIL on both.
 
 > [!NOTE]
-> No se miran el estarcido, el ditherizado, la mezcla con varias salidas ni lógica. No se sabe
-> cómo redondea AMD. El modelo es empírico, de esta RTX, y solo con las cinco mezclas de la tabla.
+> No conservative rasterization, the 16 samples, the ends of the lines or custom clip planes. What AMD does when interpolating, or whether it rounds vertices the same way, is unknown.
 
-## Qué demuestra un PASS
+**Output.** `--output` writes known colors and depths and compares what ends up stored, blending and the
+depth test, with 262,144 pixels per row. The [D3D11 specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm) allows 0.6 steps when
+converting to integers (0.5 is ideal rounding) and asks for truncation when losing precision in floats.
+Maximum steps from the ideal:
 
-Que, en ese adaptador y con ese driver, D3D12 reproduce **bit a bit** la
-semántica de una suma prefija exclusiva de 64 hilos lógicos con enteros. Lo
-hace solo con `SV_GroupIndex`, `groupshared` y barreras de grupo, sin depender
-del ancho ni del orden de las lanes físicas.
-
-La prueba de divergencia añade que `WavePrefixSum`, `WavePrefixCountBits` y
-`WaveActiveCountBits` se reproducen bit a bit dentro de un `if`/`else` y de un
-bucle con salida temprana, también con otro bucle divergente anidado, para 8
-patrones de lanes activas y grupos de 64 y de 256 hilos.
-
-La de tres niveles añade un `return` en el bucle más interno. Tras él, la onda física no
-está definida igual en todas partes: la RTX 4070 SUPER vuelve a juntar las lanes después
-del `if`/`else`, y la referencia coincide con ella (0 discrepancias); WARP no, y difiere
-en 376 085 valores, todos en el recuento final. La traducción pasa en ambos porque
-supone que se juntan; no se sabe qué hace el hardware original.
-
-La prueba de floats demuestra que la traducción es determinista: suma siempre en
-el mismo árbol, que la CPU reproduce bit a bit, y el mínimo, el máximo y el punto
-fijo son exactos. **No** demuestra que iguale bit a bit la suma de floats de una
-consola: HLSL no fija el orden de `WavePrefixSum` y el de AMD no es público.
-
-| Dato medido con redondeo (grupos impares) | RTX 4070 SUPER | WARP |
+| Format | RTX | WARP |
 |---|---|---|
-| Suma emulada igual a la secuencial | 174 591 de 524 288 (33 %) | igual |
-| `WavePrefixSum` física igual a la secuencial | 235 886 de 524 288 (45 %) | 524 288 (100 %) |
-| Peor error de la suma emulada / cota teórica | 0,49 | 0,49 |
+| RGBA8 UNORM | 0.562 | 0.500 |
+| RGBA8 SRGB | 0.600 | **0.843** |
+| RGB10A2 UNORM | 0.562 | 0.500 |
+| R16 UNORM | 0.562 | 0.502 |
+| R8 SNORM | 0.562 | 0.500 |
+| RGBA16 FLOAT and R11G11B10 FLOAT | truncate, 100% | truncate, 100% |
+| R32 FLOAT and D32 FLOAT | exact | exact |
+| D16 UNORM | 0.561 | 0.502 |
+| D24 UNORM | 0.563 | **0.750** |
 
-Con datos cuyas sumas parciales son exactas (grupos pares), todo coincide bit a bit.
+| Blending: maximum steps | RTX: add, subtract and min | RTX: alpha | RTX: multiply | WARP, all |
+|---|---|---|---|---|
+| RGBA8 UNORM | 0.56 | 1.34 | 1.05 | 0.50 |
+| RGB10A2 UNORM | 0.55 | 1.35 | 1.04 | 0.50 |
+| RGBA8 SRGB, in linear 1/255 | 1.29–3.15 | 3.15 | 3.48 | 1.13–1.15 |
+| RGBA16 FLOAT, of the largest operand | 0.97–1.47 | 2.25 | 1.45 | 0.97–1.00 |
 
-Con divergencia, el orden de suma también cambia el flujo: 35 084 de 524 288 lanes
-con redondeo dan otro número de vueltas si se suma en árbol en vez de en secuencia.
-La emulada iguala a la secuencial en 195 985 (37 %), y la física de la RTX 4070
-SUPER a su propia referencia secuencial en 249 371 (48 %; WARP, 100 %).
-Con bucles anidados son 36 889 lanes, 167 689 (32 %) y 218 309 (42 %; WARP, 100 %).
+| MSAA resolve: maximum steps | RTX, 4 samples | RTX, 8 samples | WARP, 4 | WARP, 8 |
+|---|---|---|---|---|
+| RGBA8 UNORM | 0.50 | 0.50 | 0.50 | 0.50 |
+| RGBA8 SRGB | 1.77 | 1.40 | 0.76 | 0.58 |
+| RGBA16 FLOAT, of 1/1024 | 0.25 | 0.25 | 0.25 | 0.38 |
 
-La de casos especiales cubre NaN, infinitos, ceros con signo y denormales, también en
-`float16_t`. HLSL deja abiertos varios puntos, así que se midió qué hace la onda física:
+- **MSAA resolve is the rounded mean:** in RGBA8, exact except for which way ties go. In sRGB both average in
+  linear space, and the RTX is up to 1.77 steps away.
+- **The RTX meets the specification everywhere, using up the margin:** it rounds 1/16 of a step before or
+  after the ideal. So 2.8% of the values of an RGBA8 ramp do not come out the same as on WARP.
+- **Blending shows more:** with alpha in RGBA8, 84.1% of the RTX results are the ideal ones, and in sRGB
+  80.9%. The specification only asks to compute with the precision of the format or more.
+- **WARP does not comply in four rows:** the two sRGB ones, D24 and NaN in SNORM, which do not become 0.
+- **The depth test is exact on both** with the values already converted: 0 wrong pixels with `<`, `<=`,
+  `=` and `>`, even though the second pass is extremely close to the first.
 
-| Caso | RTX 4070 SUPER | WARP | La traducción |
+**How the RTX does it, bit by bit.** The program compares each result with a model fitted to what it
+returns. It matches in 100% of the pixels in the 16 format rows, the 20 blending ones and the 3 depth
+ones:
+
+- **To integers:** it truncates the value to 4 bits more than the format and from there goes to the nearest
+  one, with ties going down. The 2-bit alpha comes from the 10-bit code, and in sRGB it uses a table of
+  255 thresholds.
+- **D24:** the exact value would be `z·2^24 - z`, rounded. Up to 0.5, the subtracted `z` is truncated to 4 bits.
+- **Integer blending:** it first converts color and alpha to the format, and then blends with integers,
+  rounding. That is why it is up to 1.35 steps away with alpha.
+- **sRGB blending:** it encodes the color to 8 bits, reads it back with its table, blends with 16-bit floats
+  and encodes the result.
+- **RGBA16 FLOAT blending:** it truncates color and alpha to 16 bits, and rounds 1 - alpha to the nearest one.
+  Each product is truncated to 2 bits more than the largest, with a mark if it lost anything, and the sum
+  goes to even.
+
+Both sRGB tables are measured on the adapter itself at the start. WARP is not like this model: for
+example, with alpha in RGBA8 it matches in 84%.
+
+**What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth,
+blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 45 rows and WARP, 41. It
+is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 29
+deliberate errors 28 are detected; the other one only changes an informative column. Out of another
+31 in the RTX model, 30 drop below 100% in some row; the other one always gives the same.
+
+> [!NOTE]
+> Stencil, dithering, and blending with several outputs or logic are not looked at. How AMD
+> rounds is unknown. The model is empirical, from this RTX, and only with the five blends in the table.
+
+## What a PASS proves
+
+That, on that adapter and with that driver, D3D12 reproduces **bit for bit** the semantics of
+an exclusive prefix sum of 64 logical threads with integers. It does so only with
+`SV_GroupIndex`, `groupshared` and group barriers, without depending on the width or the
+order of the physical lanes.
+
+The divergence test adds that `WavePrefixSum`, `WavePrefixCountBits` and
+`WaveActiveCountBits` are reproduced bit for bit inside an `if`/`else` and a loop with an
+early exit, also with another divergent loop nested inside, for 8 patterns of active lanes
+and groups of 64 and 256 threads.
+
+The three-level test adds a `return` in the innermost loop. After it, the physical wave is
+not defined the same way everywhere: the RTX 4070 SUPER brings the lanes back together after
+the `if`/`else`, and the reference matches it (0 mismatches); WARP does not, and differs in
+376,085 values, all of them in the final count. The translation passes on both because it
+assumes they come back together; what the original hardware does is not known.
+
+The float test proves that the translation is deterministic: it always sums in the same
+tree, which the CPU reproduces bit for bit, and the minimum, the maximum and the fixed point
+are exact. It does **not** prove that it matches a console's float sum bit for bit: HLSL does
+not fix the order of `WavePrefixSum`, and AMD's is not public.
+
+| Measured with rounding (odd groups) | RTX 4070 SUPER | WARP |
+|---|---|---|
+| Emulated sum equal to the sequential one | 174,591 of 524,288 (33%) | same |
+| Physical `WavePrefixSum` equal to the sequential one | 235,886 of 524,288 (45%) | 524,288 (100%) |
+| Worst error of the emulated sum / theoretical bound | 0.49 | 0.49 |
+
+With data whose partial sums are exact (even groups), everything matches bit for bit.
+
+With divergence, the summation order also changes the control flow: 35,084 of 524,288 lanes
+with rounding run a different number of iterations when summing in a tree instead of in
+sequence. The emulated sum equals the sequential one in 195,985 (37%), and the physical one
+of the RTX 4070 SUPER equals its own sequential reference in 249,371 (48%; WARP, 100%).
+With nested loops the figures are 36,889 lanes, 167,689 (32%) and 218,309 (42%; WARP, 100%).
+
+The special-case test covers NaN, infinities, signed zeros and denormals, also in
+`float16_t`. HLSL leaves several points open, so what the physical wave does was measured:
+
+| Case | RTX 4070 SUPER | WARP | The translation |
 |---|---|---|---|
-| NaN en `WaveActiveMin`/`Max`, `float` | los ignora (100 %) | los ignora (100 %) | los ignora |
-| NaN en `WaveActiveMin`/`Max`, `float16_t` | **no**: 96–97 %, y distinto en cada lane | los ignora (100 %) | los ignora |
-| Denormales a cero: ¿también en mínimo y máximo? | sí (100 %) | sí | sí |
-| Signo del mínimo entre +0 y −0, `float` | −0 (100 %) | según el orden (56 %) | −0 |
-| Todas las lanes activas son NaN y la onda está incompleta | ±FLT_MAX | ±infinito | NaN |
-| Precisión real de `min16float` | 16 bits (365 804 de 365 804) | 16 bits (igual) | no aplica |
+| NaN in `WaveActiveMin`/`Max`, `float` | ignores them (100%) | ignores them (100%) | ignores them |
+| NaN in `WaveActiveMin`/`Max`, `float16_t` | **no**: 96–97%, and different in each lane | ignores them (100%) | ignores them |
+| Denormals flushed: also in minimum and maximum? | yes (100%) | yes | yes |
+| Sign of the minimum of +0 and −0, `float` | −0 (100%) | depends on order (56%) | −0 |
+| Every active lane is NaN and the wave is incomplete | ±FLT_MAX | ±infinity | NaN |
+| Actual precision of `min16float` | 16 bits (365,804 of 365,804) | 16 bits (same) | not applicable |
 
-Una primera versión no ponía a cero los denormales en el mínimo y daba PASS, porque la
-referencia tenía el mismo error; lo reveló la comparación con la onda física.
+A first version did not flush denormals in the minimum and gave PASS, because the reference
+had the same mistake; the comparison with the physical wave revealed it.
 
-**Por qué falla `float16_t` en la RTX 4070 SUPER.** Se comporta como una reducción en
-mariposa: cada lane se combina con su pareja a distancia 16, 8, 4, 2 y 1, quedándose con
-`a < b ? a : b`. Con un NaN esa comparación es falsa, así que el NaN salta a la pareja en
-cada paso, acaba en la lane espejo (31 − n) y por el camino borra mínimos parciales. Por eso
-`WaveActiveMin` da resultados distintos en lanes de la misma onda. Este modelo reproduce los
-1 048 576 valores del mínimo y los del máximo, también el signo de los ceros. Es una
-inferencia a partir de los resultados: el código del driver no es público. Con `float` no
-ocurre.
+**Why `float16_t` fails on the RTX 4070 SUPER.** It behaves like a butterfly reduction: each
+lane combines with its partner at distance 16, 8, 4, 2 and 1, keeping `a < b ? a : b`. With a
+NaN that comparison is false, so the NaN jumps to the partner at every step, ends up in the
+mirror lane (31 − n) and erases partial minimums along the way. That is why `WaveActiveMin`
+gives different results in lanes of the same wave. This model reproduces the 1,048,576 values
+of the minimum and those of the maximum, including the sign of zeros. It is an inference from
+the results: the driver's code is not public. It does not happen with `float`.
 
-Con divergencia se añade que los NaN e infinitos de las lanes inactivas no se cuelen, y que
-una comparación con NaN no saque a la lane del bucle. La fila de ±FLT_MAX e infinito se
-midió ahí: con la onda completa ambos dan NaN, pero si falta alguna lane aflora el valor
-neutro interno, que es distinto en cada adaptador. No hay una semántica común que imitar.
+With divergence, it adds that the NaN and infinities of inactive lanes do not leak in, and
+that a comparison with NaN does not take the lane out of the loop. The ±FLT_MAX and infinity
+row was measured there: with a full wave both give NaN, but if any lane is missing the
+internal identity value surfaces, and it differs between adapters. There is no common
+semantics to imitate.
 
-Los bucles anidados repiten lo mismo con dos niveles. La primera versión daba PASS pero no
-detectaba que una lane con NaN saliera antes del bucle interno: si su `acc` es NaN, también
-lo es el de todas las posteriores y no se nota. Se reforzó para que el bucle interno use
-`WaveActiveMin` de las lanes que siguen dentro, y ahora se detecta.
+Nested loops repeat the same with two levels. The first version gave PASS but did not detect
+a lane with NaN leaving the inner loop early: if its `acc` is NaN, so is that of every later
+lane, and it does not show. It was strengthened so that the inner loop uses `WaveActiveMin`
+of the lanes still inside, and now it is detected.
 
 > [!WARNING]
-> **Qué no cubre.** No cubre más de tres niveles de bucle
-> ni la equivalencia con una consola real. Se supone que la onda lógica es
-> `SV_GroupIndex / 64` y la lane `SV_GroupIndex % 64`; HLSL no garantiza que el
-> hardware original reparta así los hilos.
+> **What it does not cover.** It does not cover more than three loop levels
+> or equivalence with a real console. It assumes the logical wave is
+> `SV_GroupIndex / 64` and the lane `SV_GroupIndex % 64`; HLSL does not guarantee that the
+> original hardware distributes threads that way.
 
-## Detalles
+## Details
 
 <details>
-<summary><b>Pruebas y shaders</b></summary>
+<summary><b>Tests and shaders</b></summary>
 
-| Ruta | Shader | Para qué sirve | ¿Decide el resultado? |
+| Path | Shader | What it is for | Does it decide the result? |
 |---|---|---|---|
-| 1. Física | `prefix_wave_default.cso` (cs_6_0) | `WavePrefixSum` con la onda que elija el driver. Registra `WaveGetLaneCount`, `WaveGetLaneIndex` y un id de onda para ver dónde reinicia la suma. | No (diagnóstico) |
-| 2. Lógica de 64 | `prefix_logical64.cso` (cs_6_0) | Escaneo sobre `SV_GroupIndex` con `groupshared` y barreras en flujo uniforme. No usa intrinsics de onda. | **Sí**: PASS/FAIL y código de salida |
-| 2b. Lógica de 64, grupos de 256 | `prefix_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | La misma suma con 4 ondas lógicas por grupo. | **Sí** |
-| 3. Nativa | `prefix_wave_native64.cso` (cs_6_6) | `[WaveSize(64)]`, solo si el adaptador declara 64 en `[WaveLaneCountMin, WaveLaneCountMax]` y SM 6.6. | No (se informa aparte) |
-| Divergencia | `divergence_logical64.cso` (cs_6_0) | Suma y ballot de 64 lanes dentro de un `if`/`else` y un bucle divergentes, traducidos con predicados. | **Sí** |
-| Divergencia 256 | `divergence_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | Lo mismo con 4 ondas lógicas por grupo, cada una con otro patrón de lanes y otro número de iteraciones. | **Sí** |
-| Bucles anidados | `nested_logical64.cso` y `nested_logical256.cso` (`-D NESTED=1`) | Un bucle divergente dentro de otro, cada uno con su votación y su salida temprana. `nested_wave.cso` es su versión física. | **Sí** |
-| Tres niveles con `return` | `deep_logical64.cso` y `deep_logical256.cso` (`-D DEEP=1`) | Tres bucles divergentes; el más interno hace `return` y la lane deja de contar en todo lo posterior. `deep_wave.cso` es la versión física. | **Sí** |
-| Divergencia física | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | El programa original con la onda del driver. Valida la referencia de CPU contra hardware. | No (diagnóstico) |
-| Floats | `float_logical64.cso` y `float_logical256.cso` (cs_6_0) | Suma exclusiva, mínimo y máximo de floats, y la suma en punto fijo. `float_wave.cso` es `WavePrefixSum` física. | **Sí** |
-| Floats con divergencia | `float_divergence_logical64.cso` y `float_divergence_logical256.cso` | Sumas y mínimos de floats dentro de ramas y de un bucle cuya salida depende de los últimos bits. `float_divergence_wave.cso` es la versión física. | **Sí** |
-| Casos especiales | `special_preserve_*`, `special_ftz_*` y `half_*` (cs_6_2); con divergencia, `*_div_*` (`-D DIVERGENT=1`); en bucles anidados, `*_nested_*` (además `-D NESTED=1`) | NaN, infinitos, ±0 y denormales, con `-denorm preserve`, `-denorm ftz` y `float16_t`. Las versiones `_wave` son las físicas; `min16_logical64.cso` mide la precisión de `min16float`. | **Sí** |
-| Floats en bucles anidados | `float_nested_logical64.cso` y `float_nested_logical256.cso` (`-D NESTED=1`) | Un bucle de floats dentro de otro; las vueltas y la salida del interno dependen de los bits del resultado. `float_nested_wave.cso` es la versión física. | **Sí** |
+| 1. Physical | `prefix_wave_default.cso` (cs_6_0) | `WavePrefixSum` with whatever wave the driver picks. Records `WaveGetLaneCount`, `WaveGetLaneIndex` and a wave id to see where the sum restarts. | No (diagnostic) |
+| 2. Logical 64 | `prefix_logical64.cso` (cs_6_0) | Scan over `SV_GroupIndex` with `groupshared` and barriers in uniform flow. Uses no wave intrinsics. | **Yes**: PASS/FAIL and exit code |
+| 2b. Logical 64, groups of 256 | `prefix_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | The same sum with 4 logical waves per group. | **Yes** |
+| 3. Native | `prefix_wave_native64.cso` (cs_6_6) | `[WaveSize(64)]`, only if the adapter declares 64 within `[WaveLaneCountMin, WaveLaneCountMax]` and SM 6.6. | No (reported separately) |
+| Divergence | `divergence_logical64.cso` (cs_6_0) | 64-lane sum and ballot inside a divergent `if`/`else` and loop, translated with predicates. | **Yes** |
+| Divergence 256 | `divergence_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | The same with 4 logical waves per group, each with a different lane pattern and iteration count. | **Yes** |
+| Nested loops | `nested_logical64.cso` and `nested_logical256.cso` (`-D NESTED=1`) | One divergent loop inside another, each with its own vote and early exit. `nested_wave.cso` is its physical version. | **Yes** |
+| Three levels with `return` | `deep_logical64.cso` and `deep_logical256.cso` (`-D DEEP=1`) | Three divergent loops; the innermost one does `return` and the lane stops counting in everything after it. `deep_wave.cso` is the physical version. | **Yes** |
+| Physical divergence | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | The original program with the driver's wave. Validates the CPU reference against hardware. | No (diagnostic) |
+| Floats | `float_logical64.cso` and `float_logical256.cso` (cs_6_0) | Exclusive sum, minimum and maximum of floats, and the sum in fixed point. `float_wave.cso` is the physical `WavePrefixSum`. | **Yes** |
+| Floats with divergence | `float_divergence_logical64.cso` and `float_divergence_logical256.cso` | Float sums and minimums inside branches and a loop whose exit depends on the last bits. `float_divergence_wave.cso` is the physical version. | **Yes** |
+| Special cases | `special_preserve_*`, `special_ftz_*` and `half_*` (cs_6_2); with divergence, `*_div_*` (`-D DIVERGENT=1`); in nested loops, `*_nested_*` (also `-D NESTED=1`) | NaN, infinities, ±0 and denormals, with `-denorm preserve`, `-denorm ftz` and `float16_t`. The `_wave` versions are the physical ones; `min16_logical64.cso` measures the precision of `min16float`. | **Yes** |
+| Floats in nested loops | `float_nested_logical64.cso` and `float_nested_logical256.cso` (`-D NESTED=1`) | A float loop inside another; the iterations and exit of the inner one depend on the bits of the result. `float_nested_wave.cso` is the physical version. | **Yes** |
 
-Datos de entrada (16 384 grupos de 64; la tabla de salida muestra los dos primeros):
+Input data (16,384 groups of 64; the output table shows the first two):
 
-- **Caso 0:** 64 valores iguales a 1. La CPU debe dar `e[31]=31`, `e[32]=32`, `e[63]=63`; el programa lo comprueba antes de usar la GPU.
-- **Caso 1 y resto de grupos:** enteros 0..15 generados con un LCG de semilla fija `0x5EED1234`. Es un LCG explícito, no `std::uniform_int_distribution`, para que la secuencia sea la misma con cualquier compilador.
+- **Case 0:** 64 values equal to 1. The CPU must give `e[31]=31`, `e[32]=32`, `e[63]=63`; the program checks it before using the GPU.
+- **Case 1 and remaining groups:** integers 0..15 generated with an LCG of fixed seed `0x5EED1234`. It is an explicit LCG, not `std::uniform_int_distribution`, so that the sequence is the same with any compiler.
 
-La ruta física se valida sin suponer ningún orden de lanes. La CPU agrupa los
-hilos por `(grupo, WaveReadLaneFirst(SV_GroupIndex))`, los ordena por lane
-física y recalcula la suma en ese orden.
+The physical path is validated without assuming any lane order. The CPU groups the threads
+by `(group, WaveReadLaneFirst(SV_GroupIndex))`, sorts them by physical lane and recomputes
+the sum in that order.
 
 </details>
 
 <details>
-<summary><b>Sensibilidad: ¿detecta barreras que faltan?</b></summary>
+<summary><b>Sensitivity: does it detect missing barriers?</b></summary>
 
-`tests/controls.py` rompe los shaders de 594 formas y comprueba que la prueba da FAIL.
-Tarda unos 25 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
+`tests/controls.py` breaks the shaders in 594 ways and checks that the test gives FAIL. It
+takes about 25 minutes with 10 runs per control, and needs Python and `build.bat`:
 
 ```powershell
-python tests/controls.py                                 # todos
-python tests/controls.py --reps 1                        # rápido, un par de minutos
-python tests/controls.py --only "float_" --adapter 1     # un subconjunto, en WARP
+python tests/controls.py                                 # all of them
+python tests/controls.py --reps 1                        # quick, a couple of minutes
+python tests/controls.py --only "float_" --adapter 1     # a subset, on WARP
 ```
 
-Devuelve 0 si no hay ningún control sin detectar, 1 si lo hay o falla un shader original,
-y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 140 de los 594.
+It returns 0 if no control goes undetected, 1 if one does or an original shader fails, and 2
+if something cannot run. On WARP it returns 1: it misses 140 of the 594.
 
-**Resultado en la RTX 4070 SUPER:** los 594 se detectan. 590 fallaron en todas las
-ejecuciones. Los otros cuatro son la misma carrera, quitar «any: tras limpiar» en floats
-con grupos de 256, y aparecen a veces: 90 de 100 en `float_divergence_logical256`, 72 de
-100 en `half_div_logical256`, y 8 y 5 de 10 en `special_preserve_div_logical256` y
-`special_ftz_div_logical256`. Con `--reps 1` pueden salir como MAL.
+**Result on the RTX 4070 SUPER:** all 594 are detected. 590 failed in every run. The
+other four are the same race, removing "any: tras limpiar" (after clearing) in floats with
+groups of 256, and show up sometimes: 90 out of 100 in `float_divergence_logical256`, 72 out
+of 100 in `half_div_logical256`, and 8 and 5 out of 10 in `special_preserve_div_logical256`
+and `special_ftz_div_logical256`. With `--reps 1` they may show as MAL (bad).
 
-El resto de la sección resume las medidas hechas a mano antes de automatizarlas.
+The rest of the section summarizes the measurements made by hand before automating them.
 
-Medido en una RTX 4070 SUPER y en WARP (`--adapter 1`) quitando barreras de
-`prefix_logical64.hlsl`. Con solo 2 grupos y la entrada en el heap UPLOAD, la
-GPU pasaba 93 de 100 veces sin ninguna barrera.
+Measured on an RTX 4070 SUPER and on WARP (`--adapter 1`) by removing barriers from
+`prefix_logical64.hlsl`. With only 2 groups and the input in the UPLOAD heap, the GPU passed
+93 out of 100 times without any barrier.
 
 | Shader | GPU: FAIL | WARP: FAIL |
 |---|---|---|
-| Original (13 barreras) | 0/100 | 0/5 |
-| Sin ninguna barrera | 100/100 | 5/5 |
-| Sin la barrera inicial | 100/100 | 0/5 |
-| Sin la barrera tras leer | 100/100 | 5/5 |
-| Sin la barrera tras escribir | 100/100 | 0/5 |
-| Sin el último paso (offset 32) | 100/100 | 5/5 |
+| Original (13 barriers) | 0/100 | 0/5 |
+| No barriers at all | 100/100 | 5/5 |
+| Without the initial barrier | 100/100 | 0/5 |
+| Without the barrier after reading | 100/100 | 5/5 |
+| Without the barrier after writing | 100/100 | 0/5 |
+| Without the last step (offset 32) | 100/100 | 5/5 |
 
-WARP no detecta todos los casos, así que su PASS por sí solo no basta.
+WARP does not detect every case, so its PASS alone is not enough.
 
-En `divergence.hlsl` la GPU da FAIL 20/20 (y 0/100 sin modificar) con cada uno
-de estos cambios: quitar cualquiera de las 6 barreras del código, no predicar las
-sumas de la rama, contar lanes inactivas en la votación, no sumar la mitad baja
-del ballot y omitir la salida temprana. WARP solo detecta 6 de los 10.
+In `divergence.hlsl` the GPU gives FAIL 20/20 (and 0/100 unmodified) with each of these
+changes: removing any of the 6 barriers in the code, not predicating the sums of the branch,
+counting inactive lanes in the vote, not adding the low half of the ballot and skipping the
+early exit. WARP only detects 6 of the 10.
 
-Con grupos de 256 se detectan los mismos diez y otros tres: mezclar ondas en el
-ballot, mezclarlas en la suma y votar solo con la primera onda (WARP: 9 de 13).
-Salir del bucle por onda individual, que es comportamiento indefinido porque deja
-hilos sin llegar a las barreras, solo se probó en WARP y **allí pasa**: la prueba
-no lo detecta. No se ejecutó en la GPU por riesgo de cuelgue.
+With groups of 256 the same ten are detected plus three more: mixing waves in the ballot,
+mixing them in the sum and voting only with the first wave (WARP: 9 of 13). Leaving the loop
+per individual wave, which is undefined behavior because it leaves threads that never reach
+the barriers, was only tried on WARP and **it passes there**: the test does not detect it. It
+was not run on the GPU because it could hang.
 
-Con bucles anidados se añaden cuatro cambios: que el bucle interno ignore la
-máscara del externo, contar lanes inactivas en su votación, omitir su salida
-temprana y omitir el conteo posterior. La GPU da FAIL 20/20 en los 14 de grupos de
-64 y en los 17 de grupos de 256. WARP detecta 10 de 14 y 13 de 17.
+Nested loops add four changes: the inner loop ignoring the mask of the outer one, counting
+inactive lanes in its vote, skipping its early exit and skipping the count that follows. The
+GPU gives FAIL 20/20 in the 14 for groups of 64 and in the 17 for groups of 256. WARP detects
+10 of 14 and 13 of 17.
 
-En `floats.hlsl` la GPU da FAIL 20/20 con ocho cambios: quitar cualquiera de las
-4 barreras del código, calcular la exclusiva como inclusiva menos propio, omitir el
-último paso, comparar los floats como enteros sin corregir el signo y truncar el
-punto fijo. Con grupos de 256 se añaden tres (mezclar ondas en la suma, mezclarlas
-en el mínimo y que la exclusiva cruce de onda). Tras parametrizar el tamaño de
-grupo se repitieron 10 veces: FAIL 10/10 en los 8 y en los 11. WARP: 5/8 y 8/11. Quitar `precise` no cambia el resultado con esta
-versión de DXC y del driver.
+In `floats.hlsl` the GPU gives FAIL 20/20 with eight changes: removing any of the 4 barriers
+in the code, computing the exclusive sum as inclusive minus own value, skipping the last
+step, comparing floats as integers without fixing the sign and truncating the fixed point.
+Groups of 256 add three (mixing waves in the sum, mixing them in the minimum and letting the
+exclusive sum cross waves). After making the group size a parameter they were repeated 10
+times: FAIL 10/10 in the 8 and in the 11. WARP: 5/8 and 8/11. Removing `precise` does not
+change the result with this version of DXC and of the driver.
 
-En `float_divergence.hlsl` la GPU da FAIL 10/10 en 17 cambios con grupos de 64 y en
-21 con grupos de 256, uno de ellos intermitente (WARP: 12/17 y 16/21). Quitar la barrera «any: tras leer» no da
-FAIL porque es redundante: entre esa lectura y el siguiente borrado de `gsAny` hay
-siempre otras barreras. Salir del bucle por onda individual tampoco se probó aquí.
+In `float_divergence.hlsl` the GPU gives FAIL 10/10 in 17 changes with groups of 64 and in 21
+with groups of 256, one of them intermittent (WARP: 12/17 and 16/21). Removing the barrier
+"any: tras leer" (after reading) does not give FAIL because it is redundant: between that
+read and the next clearing of `gsAny` there are always other barriers. Leaving the loop per
+individual wave was not tried here either.
 
 </details>
 
 <details>
-<summary><b>Valores de referencia</b></summary>
+<summary><b>Reference values</b></summary>
 
-Calculados en CPU. Las columnas "física" son lo que predice una onda de 32
-lanes, no una medición.
+Computed on the CPU. The "physical" columns are what a 32-lane wave predicts, not a
+measurement.
 
-| gi | caso 0: entrada | caso 0: CPU | caso 0: física 32 | caso 1: entrada | caso 1: CPU | caso 1: física 32 |
+| gi | case 0: input | case 0: CPU | case 0: physical 32 | case 1: input | case 1: CPU | case 1: physical 32 |
 |---|---|---|---|---|---|---|
 | 0  | 1 | 0  | 0  | 13 | 0   | 0   |
 | 30 | 1 | 30 | 30 | 15 | 243 | 243 |
@@ -964,48 +971,48 @@ lanes, no una medición.
 | 62 | 1 | 62 | 30 | 7  | 422 | 150 |
 | 63 | 1 | 63 | 31 | 10 | 429 | 157 |
 
-En una GPU con ondas de 32, lo esperable es: ruta física coherente con sus ondas
-pero distinta de la suma lógica (reinicia en gi = 32), ruta lógica PASS y
-comparación nativa OMITIDA si el rango de onda es [32, 32].
+On a GPU with 32-lane waves, the expected outcome is: physical path consistent with its waves
+but different from the logical sum (it restarts at gi = 32), logical path PASS and native
+comparison OMITIDA (skipped) if the wave range is [32, 32].
 
 </details>
 
 <details>
-<summary><b>Estructura del proyecto</b></summary>
+<summary><b>Project layout</b></summary>
 
 ```
 wave64-prefix-test/
 ├── CMakeLists.txt
-├── build.bat                     compila sin CMake
-├── assets/                       gráficos de los README (charts.py los genera)
-├── src/main.cpp                  host D3D12 en C++17
-├── src/streaming.h               experimentos de H2 (--stream, --disk)
-├── src/disk.h                    archivo temporal leído sin la caché de Windows
-├── src/bc.h                      texturas BC frente a la CPU (--bc)
-├── src/filter.h                  filtrado frente a la CPU (--filter)
-├── src/emulate.h                 coste de imitar a otra GPU (--emulate)
-├── src/transcode.h               de BC1 a BC7 con los pesos de AMD
-├── src/frame.h                   las tres hipótesis juntas (--frame)
-├── src/lod.h                     LOD y anisótropo frente a la CPU (--lod)
-├── src/raster.h                  rasterizado frente a la CPU (--raster)
-├── src/output.h                  salida frente a la CPU (--output)
-├── tests/controls.py             controles de sensibilidad
+├── build.bat                     builds without CMake
+├── assets/                       charts for the READMEs (charts.py generates them)
+├── src/main.cpp                  D3D12 host in C++17
+├── src/streaming.h               H2 experiments (--stream, --disk)
+├── src/disk.h                    temporary file read without the Windows cache
+├── src/bc.h                      BC textures against the CPU (--bc)
+├── src/filter.h                  filtering against the CPU (--filter)
+├── src/emulate.h                 cost of imitating another GPU (--emulate)
+├── src/transcode.h               from BC1 to BC7 with AMD's weights
+├── src/frame.h                   all three hypotheses together (--frame)
+├── src/lod.h                     LOD and anisotropy against the CPU (--lod)
+├── src/raster.h                  rasterization against the CPU (--raster)
+├── src/output.h                  output against the CPU (--output)
+├── tests/controls.py             sensitivity controls
 └── shaders/
-    ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
-    ├── divergence.hlsl           operaciones de onda dentro de ramas y bucles
-    ├── common.hlsli              datos, máscaras y tamaño de grupo compartidos
-    ├── floats.hlsl               suma, mínimo y máximo de floats
-    ├── float_divergence.hlsl     lo mismo dentro de ramas y bucles
-    ├── specials.hlsl             NaN, infinitos, denormales y 16 bits
-    ├── stream_read.hlsl          lectura de texturas de H2
-    ├── bc_read.hlsl              lectura de texturas BC de H3
-    ├── filter.hlsl               filtrado de texturas de H3
-    ├── lod.hlsl                  LOD y anisótropo, de H3
-    ├── raster.hlsl               vertex y pixel shader de --raster
-    ├── output.hlsl               vertex y pixel shader de --output
-    ├── emulate.hlsl              BC1 y filtro en el shader, de H3
-    └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
-                                  ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)
+    ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers
+    ├── divergence.hlsl           wave operations inside branches and loops
+    ├── common.hlsli              shared data, masks and group size
+    ├── floats.hlsl               sum, minimum and maximum of floats
+    ├── float_divergence.hlsl     the same inside branches and loops
+    ├── specials.hlsl             NaN, infinities, denormals and 16 bits
+    ├── stream_read.hlsl          H2 texture reads
+    ├── bc_read.hlsl              H3 BC texture reads
+    ├── filter.hlsl               H3 texture filtering
+    ├── lod.hlsl                  H3 LOD and anisotropy
+    ├── raster.hlsl               vertex and pixel shader for --raster
+    ├── output.hlsl               vertex and pixel shader for --output
+    ├── emulate.hlsl              BC1 and filter in the shader, H3
+    └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
+                                  path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
 ```
 
 </details>
