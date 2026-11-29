@@ -92,6 +92,16 @@ add_cs_shader(special_ftz_div_wave shaders/specials.hlsl cs_6_2 -denorm ftz -D F
 add_cs_shader(half_div_logical64 shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D DIVERGENT=1)
 add_cs_shader(half_div_logical256 shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D GROUP_SIZE=256)
 add_cs_shader(half_div_wave shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D PHYSICAL=1)
+# Casos especiales en bucles anidados.
+add_cs_shader(special_preserve_nested_logical64 shaders/specials.hlsl cs_6_2 -denorm preserve -D DIVERGENT=1 -D NESTED=1)
+add_cs_shader(special_preserve_nested_logical256 shaders/specials.hlsl cs_6_2 -denorm preserve -D DIVERGENT=1 -D NESTED=1 -D GROUP_SIZE=256)
+add_cs_shader(special_preserve_nested_wave shaders/specials.hlsl cs_6_2 -denorm preserve -D DIVERGENT=1 -D NESTED=1 -D PHYSICAL=1)
+add_cs_shader(special_ftz_nested_logical64 shaders/specials.hlsl cs_6_2 -denorm ftz -D FTZ=1 -D DIVERGENT=1 -D NESTED=1)
+add_cs_shader(special_ftz_nested_logical256 shaders/specials.hlsl cs_6_2 -denorm ftz -D FTZ=1 -D DIVERGENT=1 -D NESTED=1 -D GROUP_SIZE=256)
+add_cs_shader(special_ftz_nested_wave shaders/specials.hlsl cs_6_2 -denorm ftz -D FTZ=1 -D DIVERGENT=1 -D NESTED=1 -D PHYSICAL=1)
+add_cs_shader(half_nested_logical64 shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D NESTED=1)
+add_cs_shader(half_nested_logical256 shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D NESTED=1 -D GROUP_SIZE=256)
+add_cs_shader(half_nested_wave shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D NESTED=1 -D PHYSICAL=1)
 # Ruta 1 (diagnóstico): WavePrefixSum con la onda física por defecto.
 add_cs_shader(prefix_wave_default  shaders/prefix_wave.hlsl      cs_6_0)
 # Ruta 3 (opcional): [WaveSize(64)] nativo, requiere Shader Model 6.6.

@@ -23,6 +23,10 @@
 //       acc = WavePrefixSum(x);  lo = WaveActiveMin(x);  hi = WaveActiveMax(x);
 //   }
 //
+// Con NESTED además, el cuerpo del bucle es otro bucle divergente que suma hasta
+// (lane + i) & 3 veces o hasta que acc < WaveActiveMin(x); después se compara como
+// antes. El mínimo hace visible si una lane con NaN sale antes de tiempo.
+//
 // Salida sin PHYSICAL: x = suma exclusiva, y = mínimo, z = máximo (bits),
 //                      w = lane lógica | 0xC0DE0000. Con MINPREC, x es un float de 32 bits.
 // Con PHYSICAL:        w = lane | ancho << 8 | id de onda << 16.
@@ -109,7 +113,16 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
         hi  = WaveActiveMax(x);
         for (uint i = 0; i < trips; ++i)
         {
+#if defined(NESTED)
+            const uint laps = (gi + i) & 3;
+            for (uint j = 0; j < laps; ++j)
+            {
+                sum += WavePrefixSum(x);
+                if (sum < WaveActiveMin(x)) break;
+            }
+#else
             sum += WavePrefixSum(x);
+#endif
             if (sum < WaveActiveMin(x) || sum > hi) break;
         }
     }
@@ -188,7 +201,13 @@ bool EmuAnyActive(uint gi, bool active)
     GroupMemoryBarrierWithGroupSync();          // any: tras limpiar
     if (active) InterlockedOr(gsAny, 1);
     GroupMemoryBarrierWithGroupSync();          // any: tras votar
+#if defined(NESTED)
+    const bool any = gsAny != 0;
+    GroupMemoryBarrierWithGroupSync();          // any: tras leer
+    return any;
+#else
     return gsAny != 0;                          // sin tercera barrera: EmuPrefixSum las trae
+#endif
 }
 
 [numthreads(GROUP_SIZE, 1, 1)]
@@ -215,11 +234,29 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
     for (uint i = 0; i < 64; ++i)
     {
         if (!EmuAnyActive(gi, active)) break;   // igual para todos los hilos del grupo
+#if defined(NESTED)
+        const uint laps = (lane + i) & 3;
+        bool inner      = active && laps > 0;
+        for (uint j = 0; j < 8; ++j)            // 4 vueltas como mucho (laps <= 3)
+        {
+            if (!EmuAnyActive(gi, inner)) break;
+            const real part = EmuPrefixSum(gi, lane, inner ? bits : 0);
+            const real lim  = FromBits(EmuMinMax(wave, lane, bits, inner).x);
+            if (inner)
+            {
+                acc += part;
+                inner = !(acc < lim) && j + 1 < laps;
+            }
+        }
+#else
         const real sum = EmuPrefixSum(gi, lane, active ? bits : 0);
+#endif
         const real lo  = FromBits(EmuMinMax(wave, lane, bits, active).x);
         if (active)
         {
+#if !defined(NESTED)
             acc += sum;
+#endif
             // No es lo mismo que acc >= lo && acc <= hi: con un NaN hay que seguir.
             active = !(acc < lo || acc > hi) && i + 1 < trips;
         }

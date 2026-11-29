@@ -36,7 +36,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/progress-dark.svg">
-  <img alt="26 de 26 pruebas ejecutadas en PASS y 420 de 420 errores detectados por la GPU. Falta contrastar con ondas de 64 reales" src="assets/progress-light.svg" width="880">
+  <img alt="32 de 32 pruebas ejecutadas en PASS y 594 de 594 errores detectados por la GPU. Falta contrastar con ondas de 64 reales" src="assets/progress-light.svg" width="880">
 </picture>
 
 <details>
@@ -57,10 +57,13 @@
 | Esos casos con divergencia, denormales conservados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,6 |
 | Esos casos con divergencia, denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
 | Esos casos con divergencia, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,5 / ×1,4 |
+| Esos casos en bucles anidados, denormales conservados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
+| Esos casos en bucles anidados, denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
+| Esos casos en bucles anidados, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,4 / ×1,5 |
 
 ✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. WARP es el adaptador por
 software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
-de 64 y la segunda de 256. Cuatro de los 420 errores solo se detectan a veces (ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
+de 64 y la segunda de 256. Cuatro de los 594 errores solo se detectan a veces (ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
 ejecutado en la GPU.
 
 </details>
@@ -96,13 +99,13 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** casos especiales en bucles anidados
+Nada más: lo que queda necesita otra GPU, instalar algo o empezar un bloque nuevo.
 
 </td>
 <td>
 
 - [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
-- [ ] Probar el `CMakeLists.txt`<br><sub>instalar CMake</sub>
+- [ ] **Siguiente:** probar el `CMakeLists.txt`<br><sub>instalar CMake</sub>
 - [ ] Capa de depuración de D3D12<br><sub>instalar Graphics Tools</sub>
 - [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
 
@@ -207,7 +210,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/cost-dark.svg">
-  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Tres niveles con return: 4,6 y 8,7. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9. Casos especiales: 1,3 y 1,2. Especiales con divergencia: 1,7 y 1,6" src="assets/cost-light.svg" width="880">
+  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Tres niveles con return: 4,6 y 8,7. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9. Casos especiales: 1,3 y 1,2. Especiales con divergencia: 1,7 y 1,6. Especiales anidados: 1,7 y 1,7" src="assets/cost-light.svg" width="880">
 </picture>
 
 > [!NOTE]
@@ -308,6 +311,9 @@ Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
 | Con divergencia, denormales conservados, 64 / 256 / física | 109,7 / 108,3 / 65,8 | x1,67 / x1,65 |
 | Con divergencia, denormales a cero, 64 / 256 / física | 115,9 / 114,7 / 68,7 | x1,69 / x1,67 |
 | Con divergencia, `float16_t`, 64 / 256 / física | 111,4 / 109,1 / 76,1 | x1,46 / x1,43 |
+| En bucles anidados, denormales conservados, 64 / 256 / física | 249,8 / 261,1 / 149,9 | x1,67 / x1,74 |
+| En bucles anidados, denormales a cero, 64 / 256 / física | 271,6 / 277,4 / 160,8 | x1,69 / x1,72 |
+| En bucles anidados, `float16_t`, 64 / 256 / física | 255,6 / 263,4 / 180,9 | x1,41 / x1,46 |
 
 - La física de divergencia calcula otro resultado y no escribe el mínimo: la
   comparación es orientativa.
@@ -380,8 +386,13 @@ una comparación con NaN no saque a la lane del bucle. La fila de ±FLT_MAX e in
 midió ahí: con la onda completa ambos dan NaN, pero si falta alguna lane aflora el valor
 neutro interno, que es distinto en cada adaptador. No hay una semántica común que imitar.
 
+Los bucles anidados repiten lo mismo con dos niveles. La primera versión daba PASS pero no
+detectaba que una lane con NaN saliera antes del bucle interno: si su `acc` es NaN, también
+lo es el de todas las posteriores y no se nota. Se reforzó para que el bucle interno use
+`WaveActiveMin` de las lanes que siguen dentro, y ahora se detecta.
+
 > [!WARNING]
-> **Qué no cubre.** No cubre más de tres niveles de bucle, casos especiales en bucles anidados
+> **Qué no cubre.** No cubre más de tres niveles de bucle
 > ni la equivalencia con una consola real. Se supone que la onda lógica es
 > `SV_GroupIndex / 64` y la lane `SV_GroupIndex % 64`; HLSL no garantiza que el
 > hardware original reparta así los hilos.
@@ -404,7 +415,7 @@ neutro interno, que es distinto en cada adaptador. No hay una semántica común 
 | Divergencia física | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | El programa original con la onda del driver. Valida la referencia de CPU contra hardware. | No (diagnóstico) |
 | Floats | `float_logical64.cso` y `float_logical256.cso` (cs_6_0) | Suma exclusiva, mínimo y máximo de floats, y la suma en punto fijo. `float_wave.cso` es `WavePrefixSum` física. | **Sí** |
 | Floats con divergencia | `float_divergence_logical64.cso` y `float_divergence_logical256.cso` | Sumas y mínimos de floats dentro de ramas y de un bucle cuya salida depende de los últimos bits. `float_divergence_wave.cso` es la versión física. | **Sí** |
-| Casos especiales | `special_preserve_*`, `special_ftz_*` y `half_*` (cs_6_2); con divergencia, `*_div_*` (`-D DIVERGENT=1`) | NaN, infinitos, ±0 y denormales, con `-denorm preserve`, `-denorm ftz` y `float16_t`. Las versiones `_wave` son las físicas; `min16_logical64.cso` mide la precisión de `min16float`. | **Sí** |
+| Casos especiales | `special_preserve_*`, `special_ftz_*` y `half_*` (cs_6_2); con divergencia, `*_div_*` (`-D DIVERGENT=1`); en bucles anidados, `*_nested_*` (además `-D NESTED=1`) | NaN, infinitos, ±0 y denormales, con `-denorm preserve`, `-denorm ftz` y `float16_t`. Las versiones `_wave` son las físicas; `min16_logical64.cso` mide la precisión de `min16float`. | **Sí** |
 | Floats en bucles anidados | `float_nested_logical64.cso` y `float_nested_logical256.cso` (`-D NESTED=1`) | Un bucle de floats dentro de otro; las vueltas y la salida del interno dependen de los bits del resultado. `float_nested_wave.cso` es la versión física. | **Sí** |
 
 Datos de entrada (16 384 grupos de 64; la tabla de salida muestra los dos primeros):
@@ -421,8 +432,8 @@ física y recalcula la suma en ese orden.
 <details>
 <summary><b>Sensibilidad: ¿detecta barreras que faltan?</b></summary>
 
-`tests/controls.py` rompe los shaders de 420 formas y comprueba que la prueba da FAIL.
-Tarda unos 20 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
+`tests/controls.py` rompe los shaders de 594 formas y comprueba que la prueba da FAIL.
+Tarda unos 25 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
 
 ```powershell
 python tests/controls.py                                 # todos
@@ -431,9 +442,9 @@ python tests/controls.py --only "float_" --adapter 1     # un subconjunto, en WA
 ```
 
 Devuelve 0 si no hay ningún control sin detectar, 1 si lo hay o falla un shader original,
-y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 104 de los 420.
+y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 140 de los 594.
 
-**Resultado en la RTX 4070 SUPER:** los 420 se detectan. 416 fallaron en todas las
+**Resultado en la RTX 4070 SUPER:** los 594 se detectan. 590 fallaron en todas las
 ejecuciones. Los otros cuatro son la misma carrera, quitar «any: tras limpiar» en floats
 con grupos de 256, y aparecen a veces: 90 de 100 en `float_divergence_logical256`, 72 de
 100 en `half_div_logical256`, y 8 y 5 de 10 en `special_preserve_div_logical256` y

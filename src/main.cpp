@@ -31,6 +31,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -1140,13 +1141,13 @@ struct SpecialWave {
 };
 
 // Programa original de specials.hlsl sobre una onda (índices de sus hilos en orden de lane).
-SpecialWave SimulateSpecial(const std::vector<uint32_t>& wave, bool half, bool divergent, AddBits add, bool tree) {
+SpecialWave SimulateSpecial(const std::vector<uint32_t>& wave, bool half, uint32_t levels, AddBits add, bool tree) {
     const size_t n = wave.size();
     std::vector<uint32_t> x(n), trips(n);
     std::vector<char> taken(n, 1), other(n, 0), active(n, 0);
     for (size_t j = 0; j < n; ++j) {
         x[j] = MakeSpecial(wave[j], half);
-        if (!divergent) continue;
+        if (levels == 0) continue;
         trips[j]  = Hash(wave[j] + 0x9E3779B9u) & 7;
         taken[j]  = TakesBranch(wave[j] / kLogicalWave / 8, wave[j] % kLogicalWave, trips[j]);
         other[j]  = !taken[j];
@@ -1170,11 +1171,22 @@ SpecialWave SimulateSpecial(const std::vector<uint32_t>& wave, bool half, bool d
         }
     }
     for (uint32_t lap = 1; std::count(active.begin(), active.end(), char{1}) > 0; ++lap) {
-        const std::vector<uint32_t> sum = prefix(active);
+        // Con levels == 2 el bucle interno da hasta (lane + i) & 3 vueltas; si no, una.
+        std::vector<char> inner = active;
+        for (uint32_t step = 1; std::count(inner.begin(), inner.end(), char{1}) > 0; ++step) {
+            for (size_t j = 0; j < n; ++j)
+                if (levels == 2 && step > ((wave[j] % kLogicalWave + lap - 1) & 3)) inner[j] = 0;
+            const std::vector<uint32_t> sum = prefix(inner);
+            const float limit = value(MinMaxBits(x, inner, half, add).first);
+            for (size_t j = 0; j < n; ++j) {
+                if (!inner[j]) continue;
+                w.sum[j] = add(w.sum[j], sum[j]);
+                inner[j] = levels == 2 && !(value(w.sum[j]) < limit);
+            }
+        }
         const float lo = value(MinMaxBits(x, active, half, add).first);
         for (size_t j = 0; j < n; ++j) {
             if (!active[j]) continue;
-            w.sum[j] = add(w.sum[j], sum[j]);
             const float acc = value(w.sum[j]);
             active[j] = !(acc < lo || acc > value(w.hi[j])) && lap < trips[j];
         }
@@ -1183,12 +1195,12 @@ SpecialWave SimulateSpecial(const std::vector<uint32_t>& wave, bool half, bool d
 }
 
 // La referencia es la misma para grupos de 64 y de 256: se simula una vez.
-void CheckSpecial(const std::vector<Record>& rec64, const std::vector<Record>& rec256, bool half, bool divergent,
+void CheckSpecial(const std::vector<Record>& rec64, const std::vector<Record>& rec256, bool half, uint32_t levels,
                   AddBits add, LogicalReport& r64, LogicalReport& r256) {
     std::vector<uint32_t> wave(kLogicalWave);
     for (uint32_t g = 0; g < kNumGroups; ++g) {
         for (uint32_t i = 0; i < kLogicalWave; ++i) wave[i] = g * kLogicalWave + i;
-        const SpecialWave w = SimulateSpecial(wave, half, divergent, add, true);
+        const SpecialWave w = SimulateSpecial(wave, half, levels, add, true);
         auto check = [&](const Record& q, uint32_t i, LogicalReport& r) {
             if (SameBits(q.value, w.sum[i], half) && SameBits(q.lane, w.lo[i], half) &&
                 SameBits(q.laneCount, w.hi[i], half) && q.waveId == (i | 0xC0DE0000u))
@@ -1225,7 +1237,8 @@ std::vector<uint32_t> ButterflyHalf(std::vector<uint32_t> v, bool minimum) {
 }
 
 // Diagnóstico: ¿coincide la onda física con la suma secuencial y con min/max sin NaN?
-void PrintSpecial(const char* title, const std::vector<Record>& physical, bool half, bool divergent, AddBits add) {
+std::string DescribeSpecial(const std::string& title, const std::vector<Record>& physical, bool half, uint32_t levels,
+                            AddBits add) {
     std::map<std::pair<uint32_t, uint32_t>, std::vector<uint32_t>> waves;
     for (uint32_t k = 0; k < kNumElems; ++k) waves[{k / kLogicalWave, physical[k].waveId >> 16}].push_back(k);
     size_t sum[8] = {}, lo[8] = {}, hi[8] = {}, model[2] = {};
@@ -1233,7 +1246,7 @@ void PrintSpecial(const char* title, const std::vector<Record>& physical, bool h
         std::sort(entry.second.begin(), entry.second.end(), [&](uint32_t a, uint32_t b) {
             return (physical[a].waveId & 0xFF) < (physical[b].waveId & 0xFF);
         });
-        const SpecialWave w = SimulateSpecial(entry.second, half, divergent, add, false);
+        const SpecialWave w = SimulateSpecial(entry.second, half, levels, add, false);
         const uint32_t p = entry.first.first % 8;
         for (size_t j = 0; j < entry.second.size(); ++j) {
             const Record& q = physical[entry.second[j]];
@@ -1241,7 +1254,7 @@ void PrintSpecial(const char* title, const std::vector<Record>& physical, bool h
             lo[p] += SameBits(q.lane, w.lo[j], half);
             hi[p] += SameBits(q.laneCount, w.hi[j], half);
         }
-        if (!half || divergent) continue;
+        if (!half || levels > 0) continue;
         std::vector<uint32_t> x;
         for (const uint32_t k : entry.second) x.push_back(MakeSpecial(k, half));
         const std::vector<uint32_t> mn = ButterflyHalf(x, true), mx = ButterflyHalf(x, false);
@@ -1250,12 +1263,19 @@ void PrintSpecial(const char* title, const std::vector<Record>& physical, bool h
             model[1] += SameBits(physical[entry.second[j]].laneCount, mx[j], half);
         }
     }
-    std::printf("\n=== %s: onda física igual a la referencia secuencial (%% de valores) ===\n", title);
-    for (uint32_t p = 0; p < 8; ++p)
-        std::printf("  %-22s suma %5.1f | min %5.1f | max %5.1f\n", kSpecialNames[p], sum[p] * 800.0 / kNumElems,
-                    lo[p] * 800.0 / kNumElems, hi[p] * 800.0 / kNumElems);
-    if (half && !divergent)
-        std::printf("  Reducción en mariposa sin tratar NaN: min %zu y max %zu de %u valores\n", model[0], model[1], kNumElems);
+    std::string text = "\n=== " + title + ": onda física igual a la referencia secuencial (% de valores) ===\n";
+    char buf[160];
+    for (uint32_t p = 0; p < 8; ++p) {
+        std::snprintf(buf, sizeof(buf), "  %-22s suma %5.1f | min %5.1f | max %5.1f\n", kSpecialNames[p],
+                      sum[p] * 800.0 / kNumElems, lo[p] * 800.0 / kNumElems, hi[p] * 800.0 / kNumElems);
+        text += buf;
+    }
+    if (half && levels == 0) {
+        std::snprintf(buf, sizeof(buf), "  Reducción en mariposa sin tratar NaN: min %zu y max %zu de %u valores\n", model[0],
+                      model[1], kNumElems);
+        text += buf;
+    }
+    return text;
 }
 
 // Diagnóstico: ¿con qué precisión calcula el driver min16float?
@@ -1499,33 +1519,40 @@ int Run(int argc, char** argv) {
 
     // Casos especiales: el control de denormales y float16_t necesitan SM 6.2.
     struct SpecialTest {
-        const char* title;
+        std::string title;
         std::string base;
-        bool half, divergent;
+        bool half;
+        uint32_t levels;
         AddBits add;
         LogicalReport groups64, groups256;
     };
     std::vector<SpecialTest> specials;
     if (f.highestSM >= 0x62) {
-        for (const bool div : {false, true}) {
-            auto add = [&](const char* plain, const char* divergent, const std::string& base, bool half, AddBits f2) {
-                specials.push_back({div ? divergent : plain, base + (div ? "_div" : ""), half, div, f2, {}, {}});
+        const char* const prefixes[] = {"Casos especiales", "Especiales con divergencia", "Especiales en bucles anidados"};
+        const char* const suffixes[] = {"", "_div", "_nested"};
+        for (uint32_t levels = 0; levels < 3; ++levels) {
+            auto add = [&](const char* name, const std::string& base, bool half, AddBits f2) {
+                specials.push_back({std::string(prefixes[levels]) + ", " + name, base + suffixes[levels], half, levels, f2, {}, {}});
             };
-            add("Casos especiales, denormales conservados", "Especiales con divergencia, denormales conservados",
-                "special_preserve", false, AddPreserve);
-            add("Casos especiales, denormales a cero", "Especiales con divergencia, denormales a cero",
-                "special_ftz", false, AddFlush);
-            if (f.native16)
-                add("Casos especiales, float16_t", "Especiales con divergencia, float16_t", "half", true, AddHalf);
+            add("denormales conservados", "special_preserve", false, AddPreserve);
+            add("denormales a cero", "special_ftz", false, AddFlush);
+            if (f.native16) add("float16_t", "half", true, AddHalf);
         }
     }
+    // La GPU va en orden; las simulaciones de CPU son independientes y van en hilos.
+    std::vector<std::future<std::string>> pending;
     for (auto& t : specials) {
-        CheckSpecial(runFile((t.base + "_logical64.cso").c_str(), kNumGroups),
-                     runFile((t.base + "_logical256.cso").c_str(), kNumElems / 256), t.half, t.divergent, t.add,
-                     t.groups64, t.groups256);
-        if (f.waveOps)
-            PrintSpecial(t.title, runFile((t.base + "_wave.cso").c_str(), kNumGroups), t.half, t.divergent, t.add);
+        pending.push_back(std::async(
+            std::launch::async,
+            [&t](const std::vector<Record>& r64, const std::vector<Record>& r256, const std::vector<Record>& wave) {
+                CheckSpecial(r64, r256, t.half, t.levels, t.add, t.groups64, t.groups256);
+                return wave.empty() ? std::string{} : DescribeSpecial(t.title, wave, t.half, t.levels, t.add);
+            },
+            runFile((t.base + "_logical64.cso").c_str(), kNumGroups),
+            runFile((t.base + "_logical256.cso").c_str(), kNumElems / 256),
+            f.waveOps ? runFile((t.base + "_wave.cso").c_str(), kNumGroups) : std::vector<Record>{}));
     }
+    for (auto& text : pending) std::printf("%s", text.get().c_str());
     PrintMinPrecision(runFile("min16_logical64.cso", kNumGroups), f.minPrecision);
 
     std::printf("\n=== Veredicto ===\n");
@@ -1546,7 +1573,7 @@ int Run(int argc, char** argv) {
     mismatches += floats.report.mismatches + floats256.report.mismatches + fdr.groups64.mismatches +
                   fdr.groups256.mismatches + fnr.groups64.mismatches + fnr.groups256.mismatches;
     for (const auto& t : specials) {
-        const std::string title = std::string(t.title) + " en 64 hilos lógicos";
+        const std::string title = t.title + " en 64 hilos lógicos";
         PrintVerdict(title.c_str(), t.groups64);
         PrintVerdict((title + ", grupos de 256").c_str(), t.groups256);
         mismatches += t.groups64.mismatches + t.groups256.mismatches;

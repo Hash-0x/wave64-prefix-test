@@ -190,6 +190,14 @@ SPECIAL_DIV = [
 ]
 SPECIAL_DIV_256 = SPECIALS_256 + [
     ('votación solo con la onda 0', [swap('if (active) InterlockedOr', 'if (active && gi < 64) InterlockedOr')])]
+SPECIAL_NESTED = [x for x in SPECIAL_DIV if x[0] != 'suma del bucle sin predicado'] + [
+    ('any: sin barrera tras leer', [drop('any: tras leer')]),
+    ('suma interna sin predicado', [swap('inner ? bits : 0', 'bits')]),
+    ('el bucle interno ignora la máscara externa', [swap('= active && laps > 0', '= laps > 0')]),
+    ('sin salida interna', [swap('!(acc < lim) && j + 1 < laps', 'j + 1 < laps')]),
+    ('sale del bucle interno con un NaN', [swap('!(acc < lim)', '(acc >= lim)')]),
+    ('mínimo interno sin actualizar', [swap('EmuMinMax(wave, lane, bits, inner)', 'EmuMinMax(wave, lane, bits, active)')]),
+]
 DENORM = {'special_preserve': PRESERVE[-1:], 'special_ftz': FTZ[-2:], 'half': []}
 
 # No se incluye salir del bucle por onda individual: deja hilos sin llegar a las
@@ -243,8 +251,10 @@ TESTS = [
     ('half_logical256', 'Casos especiales, float16_t en 64 hilos lógicos, grupos de 256', 'specials.hlsl',
      T62 + ['-enable-16bit-types', '-D', 'HALF=1'] + G256, HALF + SPECIALS_256, []),
 ] + [
-    (f'{base}_div_logical{size}', f'Especiales con divergencia, {title} en 64 hilos lógicos' + suffix, 'specials.hlsl',
-     T62 + flags + ['-D', 'DIVERGENT=1'] + extra, SPECIAL_DIV + DENORM[base] + more, [])
+    (f'{base}_{kind}_logical{size}', f'Especiales {where}, {title} en 64 hilos lógicos' + suffix, 'specials.hlsl',
+     T62 + flags + ['-D', 'DIVERGENT=1'] + nested + extra, group + DENORM[base] + more, [])
+    for kind, where, nested, group in (('div', 'con divergencia', [], SPECIAL_DIV),
+                                       ('nested', 'en bucles anidados', N, SPECIAL_NESTED))
     for base, title, flags in (('special_preserve', 'denormales conservados', ['-denorm', 'preserve']),
                                ('special_ftz', 'denormales a cero', ['-denorm', 'ftz', '-D', 'FTZ=1']),
                                ('half', 'float16_t', ['-enable-16bit-types', '-D', 'HALF=1']))

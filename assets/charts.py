@@ -43,6 +43,10 @@ EN = {
     'Con divergencia, conservados': 'With divergence, preserved',
     'Con divergencia, a cero': 'With divergence, flushed',
     'Con divergencia, float16_t': 'With divergence, float16_t',
+    'En bucles anidados, conservados': 'In nested loops, preserved',
+    'En bucles anidados, a cero': 'In nested loops, flushed',
+    'En bucles anidados, float16_t': 'In nested loops, float16_t',
+    'Especiales anidados': 'Nested specials',
     'Contraste con ondas de 64 reales': 'Check against real 64-lane waves',
     'Suma exclusiva de enteros': 'Exclusive sum of integers',
     'Qué está probado': 'What has been tested',
@@ -121,7 +125,7 @@ def prefix(t):
 COST = [('Divergencia', 3.6, 4.7), ('Bucles anidados', 3.8, 6.4), ('Tres niveles con return', 4.6, 8.7),
         ('Floats con divergencia', 3.2, 3.4),
         ('Floats en bucles anidados', 2.8, 3.9), ('Casos especiales', 1.3, 1.2),
-        ('Especiales con divergencia', 1.7, 1.6)]
+        ('Especiales con divergencia', 1.7, 1.6), ('Especiales anidados', 1.7, 1.7)]
 
 
 def cost(t):
@@ -166,6 +170,9 @@ TESTS = [
     ('Con divergencia, conservados', True, True, (22, 26), '×1,7 · ×1,6'),
     ('Con divergencia, a cero', True, True, (23, 27), '×1,7 · ×1,7'),
     ('Con divergencia, float16_t', True, True, (21, 25), '×1,5 · ×1,4'),
+    ('En bucles anidados, conservados', True, True, (27, 31), '×1,7 · ×1,7'),
+    ('En bucles anidados, a cero', True, True, (28, 32), '×1,7 · ×1,7'),
+    ('En bucles anidados, float16_t', True, True, (26, 30), '×1,4 · ×1,5'),
     ('Contraste con ondas de 64 reales', False, False, (), ''),
 ]
 

@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 814" width="880" height="814" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Qué está probado</title><desc id="d">26 pruebas ejecutadas en PASS. 420 errores a propósito detectados por la GPU. Falta: Contraste con ondas de 64 reales.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 940" width="880" height="940" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Qué está probado</title><desc id="d">32 pruebas ejecutadas en PASS. 594 errores a propósito detectados por la GPU. Falta: Contraste con ondas de 64 reales.</desc>
 <text x="0.0" y="24.0" fill="#0b0b0b" font-size="18" text-anchor="start" font-weight="600">Qué está probado</text>
 <text x="0.0" y="46.0" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">29 de noviembre de 2026 · RTX 4070 SUPER y WARP</text>
 <rect x="0" y="66" width="284" height="88" rx="8" fill="#f4f4f1"/>
-<text x="18.0" y="106.0" fill="#0b0b0b" font-size="27" text-anchor="start" font-weight="600">26 de 26</text>
+<text x="18.0" y="106.0" fill="#0b0b0b" font-size="27" text-anchor="start" font-weight="600">32 de 32</text>
 <text x="18.0" y="134.0" fill="#52514e" font-size="12.5" text-anchor="start" font-weight="400">pruebas ejecutadas en PASS</text>
 <rect x="298" y="66" width="284" height="88" rx="8" fill="#f4f4f1"/>
-<text x="316.0" y="106.0" fill="#0b0b0b" font-size="27" text-anchor="start" font-weight="600">420 de 420</text>
+<text x="316.0" y="106.0" fill="#0b0b0b" font-size="27" text-anchor="start" font-weight="600">594 de 594</text>
 <text x="316.0" y="134.0" fill="#52514e" font-size="12.5" text-anchor="start" font-weight="400">errores a propósito detectados por la GPU</text>
 <rect x="596" y="66" width="284" height="88" rx="8" fill="#f4f4f1"/>
 <text x="614.0" y="106.0" fill="#0b0b0b" font-size="27" text-anchor="start" font-weight="600">1 048 576</text>
@@ -94,10 +94,28 @@
 <text x="523.0" y="743.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">21/21 · 25/25</text>
 <text x="697.0" y="743.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">×1,5 · ×1,4</text>
 <line x1="0.0" y1="760.0" x2="880.0" y2="760.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="16.0" y="785.5" fill="#52514e" font-size="14" text-anchor="start" font-weight="400">Contraste con ondas de 64 reales</text>
-<circle cx="292" cy="781.0" r="8" fill="none" stroke="#b5b4ae" stroke-width="1.5" stroke-dasharray="3 3"/><text x="309.0" y="785.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">Falta</text>
-<circle cx="412" cy="781.0" r="8" fill="none" stroke="#b5b4ae" stroke-width="1.5" stroke-dasharray="3 3"/><text x="429.0" y="785.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">Falta</text>
-<text x="523.0" y="785.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">—</text>
-<text x="697.0" y="785.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">—</text>
+<text x="16.0" y="785.5" fill="#0b0b0b" font-size="14" text-anchor="start" font-weight="400">En bucles anidados, conservados</text>
+<circle cx="292" cy="781.0" r="9" fill="#0ca30c"/><path d="M288 781.0l3 3.2 5.4-6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="309.0" y="785.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">PASS</text>
+<circle cx="412" cy="781.0" r="9" fill="#0ca30c"/><path d="M408 781.0l3 3.2 5.4-6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="429.0" y="785.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">PASS</text>
+<text x="523.0" y="785.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">27/27 · 31/31</text>
+<text x="697.0" y="785.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">×1,7 · ×1,7</text>
 <line x1="0.0" y1="802.0" x2="880.0" y2="802.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="16.0" y="827.5" fill="#0b0b0b" font-size="14" text-anchor="start" font-weight="400">En bucles anidados, a cero</text>
+<circle cx="292" cy="823.0" r="9" fill="#0ca30c"/><path d="M288 823.0l3 3.2 5.4-6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="309.0" y="827.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">PASS</text>
+<circle cx="412" cy="823.0" r="9" fill="#0ca30c"/><path d="M408 823.0l3 3.2 5.4-6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="429.0" y="827.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">PASS</text>
+<text x="523.0" y="827.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">28/28 · 32/32</text>
+<text x="697.0" y="827.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">×1,7 · ×1,7</text>
+<line x1="0.0" y1="844.0" x2="880.0" y2="844.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="16.0" y="869.5" fill="#0b0b0b" font-size="14" text-anchor="start" font-weight="400">En bucles anidados, float16_t</text>
+<circle cx="292" cy="865.0" r="9" fill="#0ca30c"/><path d="M288 865.0l3 3.2 5.4-6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="309.0" y="869.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">PASS</text>
+<circle cx="412" cy="865.0" r="9" fill="#0ca30c"/><path d="M408 865.0l3 3.2 5.4-6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="429.0" y="869.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">PASS</text>
+<text x="523.0" y="869.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">26/26 · 30/30</text>
+<text x="697.0" y="869.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="400">×1,4 · ×1,5</text>
+<line x1="0.0" y1="886.0" x2="880.0" y2="886.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="16.0" y="911.5" fill="#52514e" font-size="14" text-anchor="start" font-weight="400">Contraste con ondas de 64 reales</text>
+<circle cx="292" cy="907.0" r="8" fill="none" stroke="#b5b4ae" stroke-width="1.5" stroke-dasharray="3 3"/><text x="309.0" y="911.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">Falta</text>
+<circle cx="412" cy="907.0" r="8" fill="none" stroke="#b5b4ae" stroke-width="1.5" stroke-dasharray="3 3"/><text x="429.0" y="911.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">Falta</text>
+<text x="523.0" y="911.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">—</text>
+<text x="697.0" y="911.5" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">—</text>
+<line x1="0.0" y1="928.0" x2="880.0" y2="928.0" stroke="#e3e2de" stroke-width="1"/>
 </svg>
