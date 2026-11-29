@@ -174,6 +174,25 @@ Patterns MakePatterns() {
 
 #include "disk.h"
 
+// Copia a la CPU un búfer que la GPU ya ha terminado de escribir.
+std::vector<uint8_t> ReadBuffer(Gpu& g, ID3D12Resource* buffer, UINT64 bytes) {
+    auto readback = CreateBuffer(g.device.Get(), bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Check(g.allocator->Reset(), "ID3D12CommandAllocator::Reset");
+    Check(g.list->Reset(g.allocator.Get(), nullptr), "ID3D12GraphicsCommandList::Reset");
+    g.list->CopyBufferRegion(readback.Get(), 0, buffer, 0, bytes);  // desde COMMON se promociona sola
+    Check(g.list->Close(), "ID3D12GraphicsCommandList::Close");
+    ID3D12CommandList* lists[] = {g.list.Get()};
+    g.queue->ExecuteCommandLists(1, lists);
+    WaitForGpu(g);
+    void* p = nullptr;
+    Check(readback->Map(0, nullptr, &p), "Map (copia)");
+    std::vector<uint8_t> out(static_cast<size_t>(bytes));
+    std::memcpy(out.data(), p, out.size());
+    const D3D12_RANGE none{0, 0};
+    readback->Unmap(0, &none);
+    return out;
+}
+
 struct StreamStats {
     double gpu50, gpu99, cpu50, cpu99;
     double issue50, wait50, wait99;  // disco: pedir las lecturas y esperarlas
@@ -224,11 +243,19 @@ StreamPsos CreateStreamPsos(Gpu& g, const fs::path& shaderDir) {
     return p;
 }
 
+// Lo que --frame añade a cada fotograma: más dispatches de ondas y otro trabajo detrás.
+struct FrameLoad {
+    UINT                                            waveDispatches = kDispatches;
+    std::function<void(ID3D12GraphicsCommandList*)> record;
+    std::vector<Record>*                            waveResult = nullptr;  // lo último que escribieron las ondas
+};
+
 // Sin disco, los datos salen de patterns. Con disco, cada tesela se pide con `ahead`
 // fotogramas de antelación (0: se pide y se espera en el mismo). Con periodMs, ningún
 // fotograma empieza antes de ese tiempo desde el anterior.
 StreamStats RunStream(Gpu& g, const StreamPsos& psos, bool emu, UINT slicesPerFrame, Policy policy,
-                      const Patterns& patterns, DiskFile* disk = nullptr, UINT ahead = 0, double periodMs = 0) {
+                      const Patterns& patterns, DiskFile* disk = nullptr, UINT ahead = 0, double periodMs = 0,
+                      const FrameLoad& extra = {}) {
     ID3D12PipelineState* load = emu ? psos.emulated.Get() : psos.physical.Get();
     const std::vector<uint32_t>& sums = disk ? disk->sums : patterns.sums;
     constexpr UINT kWarmup = 60, kFrames = 400;
@@ -468,10 +495,11 @@ StreamStats RunStream(Gpu& g, const StreamPsos& psos, bool emu, UINT slicesPerFr
         D3D12_RESOURCE_BARRIER uav{};
         uav.Type          = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         uav.UAV.pResource = output.Get();
-        for (UINT d = 0; d < kDispatches; ++d) {
+        for (UINT d = 0; d < extra.waveDispatches; ++d) {
             list->Dispatch(kNumGroups, 1, 1);
             list->ResourceBarrier(1, &uav);
         }
+        if (extra.record) extra.record(list);
         if (!copyQueue)
             for (UINT i = 0; i < slicesPerFrame; ++i)
                 transition(list, texture.Get(), (firstWrite + i) % kSlices, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
@@ -505,6 +533,11 @@ StreamStats RunStream(Gpu& g, const StreamPsos& psos, bool emu, UINT slicesPerFr
         s.wait99  = Percentile(waitMs, 0.99);
     }
     for (const double ms : cpuMs) s.lateFrames += periodMs > 0 && ms > periodMs * 1.05;
+    if (extra.waveResult) {
+        const auto bytes = ReadBuffer(g, output.Get(), sizeof(Record) * kNumElems);
+        extra.waveResult->resize(kNumElems);
+        std::memcpy(extra.waveResult->data(), bytes.data(), bytes.size());
+    }
     return s;
 }
 

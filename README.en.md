@@ -25,6 +25,7 @@
   <a href="#cost">Cost</a> ·
   <a href="#h2-memory-and-streaming">H2</a> ·
   <a href="#h3-textures">H3</a> ·
+  <a href="#all-three-together">All three together</a> ·
   <a href="#what-a-pass-proves">What a PASS proves</a> ·
   <a href="#details">Details</a>
 </p>
@@ -106,7 +107,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** H1, H2 and H3 in the same frame
+- [ ] **Next:** optimize sampling in the shader (H3)
 
 </td>
 <td>
@@ -160,6 +161,7 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
+                       [--frame]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
@@ -170,6 +172,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --bc          instead of the tests, compares BC textures with the CPU (H3)
   --filter      instead of the tests, compares filtering with the CPU (H3)
   --emulate     instead of the tests, measures the cost of imitating another GPU (H3)
+  --frame       instead of the tests, measures H1, H2 and H3 in one frame; about 2 minutes
 ```
 
 | Code | Meaning |
@@ -566,6 +569,49 @@ three on WARP give the same results, with 0 debug layer errors and 0 warnings.
 > filter, because AMD's is not public. Random measurements vary between runs, and the step of decoding
 > on load is not measured.
 
+## All three together
+
+`--frame` puts waves with divergence (150 dispatches), bilinear BC1 sampling (55, with consecutive
+coordinates) and 48 MB of new textures read by another shader into the same frame. Without imitating
+anything, waves and sampling take about the same, some 2.5 ms. GPU milliseconds on the RTX, three runs
+of 400 frames; "sum" is the frame without imitation plus what each part adds on its own:
+
+| Waves (H1) | Sampling (H3) | Streaming (H2) | p50 | p99 | Sum |
+|---|---|---|---|---|---|
+| physical | hardware | nothing | 5.27–5.29 | 5.8–5.9 | — |
+| emulated | hardware | nothing | 11.45–11.46 | 12.1–12.2 | — |
+| physical | in the shader | nothing | 24.85–24.87 | 25.6–25.7 | — |
+| emulated | in the shader | nothing | 30.83–30.95 | 31.9–32.1 | 31.0 |
+| physical | hardware | direct queue | 7.27–7.29 | 8.1–8.2 | — |
+| emulated | hardware | direct queue | 13.55–13.58 | 14.3–14.6 | 13.4–13.5 |
+| physical | in the shader | direct queue | 26.54–26.62 | 27.4–29.1 | 26.9 |
+| emulated | in the shader | direct queue | 32.82–32.90 | 33.8–34.0 | 33.0 |
+| physical | hardware | copy queue | 5.30–5.31 | 6.0–6.2 | — |
+| emulated | hardware | copy queue | 11.46–11.48 | 12.2–12.4 | 11.5 |
+| physical | in the shader | copy queue | 24.73–24.99 | 25.7–25.9 | 24.9 |
+| emulated | in the shader | copy queue | 30.83–30.91 | 31.8–32.1 | 31.1 |
+
+- **The costs add up:** the total stays within 1.2% of the sum of the parts, so they neither get in
+  each other's way nor hide each other.
+- **For the same starting work, imitated textures weigh the most:** they add 19.6 ms, waves 6.2 ms and
+  uploading 48 MB 2.0 ms on the direct queue or almost nothing on the copy queue.
+- **But they are not always needed:** emulated waves are necessary for the result to be correct.
+  Imitating textures is only so to match BC1 to BC5 bit by bit; BC6H and BC7 already come out exact.
+- **For each millisecond affected:** the waves in this test become 3.6 ms (from 1.2 to 8.8 in other
+  variants) and imitated sampling 8 or 9, although with random coordinates it barely changes. Streaming
+  depends on the MB, not on the frame.
+- **Conclusion so far:** with streaming on the copy queue and hardware textures, H1 weighs the most.
+  From disk, H2 rules beyond 48 MB per frame, and if BC1 to BC5 must match bit by bit, H3 rules.
+
+Each combination checks all three results: the tiles the shader saw, what the waves wrote and what came
+out of the sampling. All 12 pass in four runs, one with the debug layer (0 errors and 0 warnings). Out
+of seven deliberate errors, all seven give FAIL.
+
+> [!NOTE]
+> How much of each there is in a real frame is unknown: this is synthetic and compute only. The waves
+> are a middle case (divergence in groups of 64), sampling in the shader is not optimized and streaming
+> comes from memory, not from disk. It was not run on WARP.
+
 ## What a PASS proves
 
 That, on that adapter and with that driver, D3D12 reproduces **bit for bit** the semantics of
@@ -781,6 +827,7 @@ wave64-prefix-test/
 ├── src/bc.h                      BC textures against the CPU (--bc)
 ├── src/filter.h                  filtering against the CPU (--filter)
 ├── src/emulate.h                 cost of imitating another GPU (--emulate)
+├── src/frame.h                   all three hypotheses together (--frame)
 ├── tests/controls.py             sensitivity controls
 └── shaders/
     ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers

@@ -25,6 +25,7 @@
   <a href="#coste">Coste</a> ·
   <a href="#h2-memoria-y-streaming">H2</a> ·
   <a href="#h3-texturas">H3</a> ·
+  <a href="#las-tres-juntas">Las tres juntas</a> ·
   <a href="#qué-demuestra-un-pass">Qué demuestra</a> ·
   <a href="#detalles">Detalles</a>
 </p>
@@ -102,7 +103,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** H1, H2 y H3 en un mismo fotograma
+- [ ] **Siguiente:** optimizar el muestreo en el shader (H3)
 
 </td>
 <td>
@@ -156,6 +157,7 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
+                       [--frame]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
@@ -166,6 +168,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --bc          en lugar de las pruebas, compara las texturas BC con la CPU (H3)
   --filter      en lugar de las pruebas, compara el filtrado con la CPU (H3)
   --emulate     en lugar de las pruebas, mide el coste de imitar a otra GPU (H3)
+  --frame       en lugar de las pruebas, mide H1, H2 y H3 en un fotograma; unos 2 minutos
 ```
 
 | Código | Significado |
@@ -561,6 +564,50 @@ GPU y tres en WARP dan los mismos resultados, con 0 errores y 0 avisos de la cap
 > RTX, porque el de AMD no es público. Las medidas al azar varían entre ejecuciones y no se mide el
 > paso de decodificar al cargar.
 
+## Las tres juntas
+
+`--frame` mete en un mismo fotograma ondas con divergencia (150 dispatches), muestreo bilineal de BC1
+(55, con coordenadas seguidas) y 48 MB de texturas nuevas que otro shader lee. Sin imitar nada, las
+ondas y el muestreo tardan parecido, unos 2,5 ms. Milisegundos de GPU en la RTX, tres ejecuciones de 400
+fotogramas; «suma» es el fotograma sin imitar más lo que añade cada parte por separado:
+
+| Ondas (H1) | Muestreo (H3) | Streaming (H2) | p50 | p99 | Suma |
+|---|---|---|---|---|---|
+| físicas | hardware | nada | 5,27–5,29 | 5,8–5,9 | — |
+| emuladas | hardware | nada | 11,45–11,46 | 12,1–12,2 | — |
+| físicas | en el shader | nada | 24,85–24,87 | 25,6–25,7 | — |
+| emuladas | en el shader | nada | 30,83–30,95 | 31,9–32,1 | 31,0 |
+| físicas | hardware | cola directa | 7,27–7,29 | 8,1–8,2 | — |
+| emuladas | hardware | cola directa | 13,55–13,58 | 14,3–14,6 | 13,4–13,5 |
+| físicas | en el shader | cola directa | 26,54–26,62 | 27,4–29,1 | 26,9 |
+| emuladas | en el shader | cola directa | 32,82–32,90 | 33,8–34,0 | 33,0 |
+| físicas | hardware | cola de copia | 5,30–5,31 | 6,0–6,2 | — |
+| emuladas | hardware | cola de copia | 11,46–11,48 | 12,2–12,4 | 11,5 |
+| físicas | en el shader | cola de copia | 24,73–24,99 | 25,7–25,9 | 24,9 |
+| emuladas | en el shader | cola de copia | 30,83–30,91 | 31,8–32,1 | 31,1 |
+
+- **Los costes se suman:** el total no se aparta más de un 1,2 % de la suma de las partes, así que no
+  se estorban ni se tapan entre sí.
+- **A igual trabajo de partida, pesan las texturas imitadas:** añaden 19,6 ms, las ondas 6,2 ms y subir
+  48 MB 2,0 ms por la cola directa o casi nada por la de copia.
+- **Pero no siempre hacen falta:** las ondas emuladas son necesarias para que el resultado sea correcto.
+  Imitar texturas solo lo es para igualar bit a bit BC1 a BC5; BC6H y BC7 ya salen exactas.
+- **Por cada milisegundo afectado:** las ondas de esta prueba pasan a 3,6 ms (de 1,2 a 8,8 en otras
+  variantes) y el muestreo imitado a 8 o 9, aunque con coordenadas al azar casi no cambia. El streaming
+  depende de los MB, no del fotograma.
+- **Conclusión por ahora:** con streaming por la cola de copia y las texturas del hardware, lo que más
+  pesa es H1. Desde disco manda H2 al pasar de 48 MB por fotograma, y si se exige igualdad bit a bit
+  en BC1 a BC5, manda H3.
+
+Cada combinación comprueba los tres resultados: las teselas que vio el shader, lo que escribieron las
+ondas y lo que salió del muestreo. Las 12 pasan en cuatro ejecuciones, una con la capa de depuración (0
+errores y 0 avisos). De siete errores a propósito, los siete dan FAIL.
+
+> [!NOTE]
+> Qué parte de un fotograma real hay de cada cosa no se sabe: es sintético y solo de cómputo. Las ondas
+> son un caso intermedio (divergencia en grupos de 64), el muestreo en el shader no está optimizado y
+> el streaming sale de memoria, no de disco. No se ha ejecutado en WARP.
+
 ## Qué demuestra un PASS
 
 Que, en ese adaptador y con ese driver, D3D12 reproduce **bit a bit** la
@@ -775,6 +822,7 @@ wave64-prefix-test/
 ├── src/bc.h                      texturas BC frente a la CPU (--bc)
 ├── src/filter.h                  filtrado frente a la CPU (--filter)
 ├── src/emulate.h                 coste de imitar a otra GPU (--emulate)
+├── src/frame.h                   las tres hipótesis juntas (--frame)
 ├── tests/controls.py             controles de sensibilidad
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
