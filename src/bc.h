@@ -399,33 +399,43 @@ std::vector<uint8_t> MakeBlocks(const BcFormat& f) {
     return data;
 }
 
-std::vector<float> ReadOnGpu(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineState* pso, const BcFormat& f,
-                             const std::vector<uint8_t>& blocks) {
+// Sube una textura (cada mip, con las filas seguidas), ejecuta el shader y devuelve sus float4.
+std::vector<float> ReadOnGpu(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineState* pso, DXGI_FORMAT format, UINT side,
+                             const std::vector<std::vector<uint8_t>>& mips, UINT groups) {
     ID3D12Device* dev = g.device.Get();
+    const UINT count = static_cast<UINT>(mips.size());
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type             = D3D12_HEAP_TYPE_DEFAULT;
     hp.CreationNodeMask = 1;
     hp.VisibleNodeMask  = 1;
     D3D12_RESOURCE_DESC td{};
     td.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    td.Width            = kBcSide;
-    td.Height           = kBcSide;
+    td.Width            = side;
+    td.Height           = side;
     td.DepthOrArraySize = 1;
-    td.MipLevels        = 1;
-    td.Format           = f.format;
+    td.MipLevels        = static_cast<UINT16>(count);
+    td.Format           = format;
     td.SampleDesc.Count = 1;
     ComPtr<ID3D12Resource> texture;
     Check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture)),
-          "CreateCommittedResource (BC)");
-    auto upload = CreateBuffer(dev, blocks.size(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
-    void* p = nullptr;
+          "CreateCommittedResource (textura)");
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> places(count);
+    std::vector<UINT> rows(count);
+    std::vector<UINT64> rowBytes(count);
+    UINT64 uploadBytes = 0;
+    dev->GetCopyableFootprints(&td, 0, count, 0, places.data(), rows.data(), rowBytes.data(), &uploadBytes);
+    auto upload = CreateBuffer(dev, uploadBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    uint8_t* p = nullptr;
     const D3D12_RANGE noRead{0, 0};
-    Check(upload->Map(0, &noRead, &p), "Map (BC)");
-    std::memcpy(p, blocks.data(), blocks.size());
+    Check(upload->Map(0, &noRead, reinterpret_cast<void**>(&p)), "Map (textura)");
+    for (UINT m = 0; m < count; ++m)
+        for (UINT y = 0; y < rows[m]; ++y)
+            std::memcpy(p + places[m].Offset + static_cast<size_t>(y) * places[m].Footprint.RowPitch,
+                        mips[m].data() + static_cast<size_t>(y) * rowBytes[m], static_cast<size_t>(rowBytes[m]));
     upload->Unmap(0, nullptr);
-    constexpr UINT64 kBytes = static_cast<UINT64>(kBcTexels) * 16;
-    auto output   = CreateBuffer(dev, kBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
-    auto readback = CreateBuffer(dev, kBytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    const UINT64 bytes = static_cast<UINT64>(groups) * groups * 64 * 16;  // grupos de 8 x 8
+    auto output   = CreateBuffer(dev, bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+    auto readback = CreateBuffer(dev, bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
     D3D12_DESCRIPTOR_HEAP_DESC dh{};
     dh.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     dh.NumDescriptors = 1;
@@ -437,13 +447,16 @@ std::vector<float> ReadOnGpu(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineSt
     ID3D12GraphicsCommandList* list = g.list.Get();
     Check(g.allocator->Reset(), "ID3D12CommandAllocator::Reset");
     Check(list->Reset(g.allocator.Get(), pso), "ID3D12GraphicsCommandList::Reset");
-    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-    dst.pResource                 = texture.Get();
-    dst.Type                      = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    src.pResource                 = upload.Get();
-    src.Type                      = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    src.PlacedFootprint.Footprint = {f.format, kBcSide, kBcSide, 1, kBcSide / 4 * f.blockBytes};
-    list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    for (UINT m = 0; m < count; ++m) {
+        D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+        dst.pResource        = texture.Get();
+        dst.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst.SubresourceIndex = m;
+        src.pResource        = upload.Get();
+        src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint  = places[m];
+        list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    }
     D3D12_RESOURCE_BARRIER b{};
     b.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b.Transition.pResource   = texture.Get();
@@ -456,7 +469,7 @@ std::vector<float> ReadOnGpu(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineSt
     list->SetComputeRootSignature(root);
     list->SetComputeRootUnorderedAccessView(0, output->GetGPUVirtualAddress());
     list->SetComputeRootDescriptorTable(2, descriptors->GetGPUDescriptorHandleForHeapStart());
-    list->Dispatch(kBcSide / 8, kBcSide / 8, 1);
+    list->Dispatch(groups, groups, 1);
     b.Transition.pResource   = output.Get();
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -467,9 +480,9 @@ std::vector<float> ReadOnGpu(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineSt
     g.queue->ExecuteCommandLists(1, lists);
     WaitForGpu(g);
 
-    std::vector<float> result(static_cast<size_t>(kBcTexels) * 4);
-    Check(readback->Map(0, nullptr, &p), "Map (BC)");
-    std::memcpy(result.data(), p, static_cast<size_t>(kBytes));
+    std::vector<float> result(static_cast<size_t>(bytes / 4));
+    Check(readback->Map(0, nullptr, reinterpret_cast<void**>(&p)), "Map (resultado)");
+    std::memcpy(result.data(), p, static_cast<size_t>(bytes));
     readback->Unmap(0, &noRead);
     return result;
 }
@@ -533,7 +546,7 @@ size_t RunBc(Gpu& g, const fs::path& shaderDir) {
     size_t failed = 0;
     for (const auto& f : kBcFormats) {
         const auto blocks = MakeBlocks(f);
-        const auto gpu = ReadOnGpu(g, root.Get(), pso.Get(), f, blocks);
+        const auto gpu = ReadOnGpu(g, root.Get(), pso.Get(), f.format, kBcSide, {blocks}, kBcSide / 8);
         const bool color = f.format == DXGI_FORMAT_BC1_UNORM || f.format == DXGI_FORMAT_BC2_UNORM;
         const bool mustBeExact = f.format == DXGI_FORMAT_BC7_UNORM || f.format == DXGI_FORMAT_BC6H_UF16 || f.format == DXGI_FORMAT_BC6H_SF16;
         const int models = mustBeExact ? 1 : color ? 4 : 3;

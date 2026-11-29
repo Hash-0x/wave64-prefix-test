@@ -181,7 +181,7 @@ struct StreamStats {
     size_t badTiles, checkedTiles;
 };
 
-ComPtr<ID3D12RootSignature> CreateStreamRootSignature(ID3D12Device* dev) {
+ComPtr<ID3D12RootSignature> CreateStreamRootSignature(ID3D12Device* dev, const D3D12_STATIC_SAMPLER_DESC* sampler = nullptr) {
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType      = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     range.NumDescriptors = 1;
@@ -193,8 +193,10 @@ ComPtr<ID3D12RootSignature> CreateStreamRootSignature(ID3D12Device* dev) {
     params[2].DescriptorTable.NumDescriptorRanges = 1;
     params[2].DescriptorTable.pDescriptorRanges   = &range;
     D3D12_ROOT_SIGNATURE_DESC desc{};
-    desc.NumParameters = 3;
-    desc.pParameters   = params;
+    desc.NumParameters     = 3;
+    desc.pParameters       = params;
+    desc.NumStaticSamplers = sampler ? 1 : 0;
+    desc.pStaticSamplers   = sampler;
     ComPtr<ID3DBlob> blob, error;
     Check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &error), "D3D12SerializeRootSignature");
     ComPtr<ID3D12RootSignature> root;
