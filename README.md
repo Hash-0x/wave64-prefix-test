@@ -104,7 +104,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** modelar bit a bit la mezcla de la RTX
+- [ ] **Siguiente:** explicar lo que queda de la RTX, D24 y el trilineal sRGB
 
 </td>
 <td>
@@ -113,6 +113,7 @@ ejecutado en la GPU.
 - [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
 - [ ] H2 con VRAM escrita por la CPU<br><sub>activar Resizable BAR en la BIOS</sub>
 - [ ] H2 con DirectStorage<br><sub>descargar su SDK</sub>
+- [ ] Repetir los tiempos del fotograma<br><sub>con la gráfica libre</sub>
 
 </td>
 <td>
@@ -741,14 +742,31 @@ Pasos máximos frente al ideal:
 - **La prueba de profundidad es exacta en los dos** con los valores ya convertidos: 0 píxeles mal con `<`,
   `<=`, `=` y `>`, aunque la segunda pasada se aparte poquísimo de la primera.
 
+**Cómo lo hace la RTX, bit a bit.** El programa compara cada resultado con un modelo ajustado a lo que
+devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 20 de mezcla, D16 y D32; en D24,
+en el 99,91 %:
+
+- **A enteros:** trunca el valor a 4 bits más que el formato y de ahí va al más cercano, con los empates hacia
+  abajo. El alfa de 2 bits sale del código de 10, y en sRGB usa una tabla de 255 umbrales.
+- **Mezcla en enteros:** primero convierte el color y el alfa al formato, y luego mezcla con enteros
+  redondeando. Por eso con alfa se aparta hasta 1,35 pasos.
+- **Mezcla en sRGB:** codifica el color a 8 bits, lo vuelve a leer con su tabla, mezcla con flotantes de 16 bits
+  y codifica el resultado.
+- **Mezcla en RGBA16 FLOAT:** trunca el color y el alfa a 16 bits, y redondea 1 - alfa al más cercano. Cada
+  producto se trunca a 2 bits más que el mayor, con una marca si ha perdido algo, y la suma va al par.
+
+Las dos tablas de sRGB se miden en el propio adaptador al empezar. WARP no se parece a este modelo: por
+ejemplo, con alfa en RGBA8 coincide en el 84 %.
+
 **Qué da PASS:** 0,6 pasos en los formatos enteros, truncar en los flotantes, los NaN donde tocan, la
 profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. La RTX pasa las 45 filas y
-WARP, 41. Son 20 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
-depuración. De 29 errores a propósito se detectan 28; el otro solo cambia una columna informativa.
+WARP, 41. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
+depuración. De 29 errores a propósito se detectan 28; el otro solo cambia una columna informativa. Otros 19
+en el modelo de la RTX bajan todos del 100 % en alguna fila.
 
 > [!NOTE]
 > No se miran el estarcido, el ditherizado, la mezcla con varias salidas ni lógica. No se sabe
-> cómo redondea AMD, y la mezcla de la RTX no está modelada bit a bit.
+> cómo redondea AMD. El modelo es empírico, de esta RTX, y solo con las cinco mezclas de la tabla.
 
 ## Qué demuestra un PASS
 

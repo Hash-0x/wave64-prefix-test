@@ -6,7 +6,7 @@
 
 cbuffer Constants : register(b0)
 {
-    uint gFlags;  // bits 0 a 7: pasada; 8 a 9: qué valores (0 rampa, 1 bits al azar, 2 al azar en [0, 1], 3 cero)
+    uint gFlags;  // bits 0 a 7: pasada; 8 a 9: qué valores (0 rampa, 1 bits al azar, 2 al azar en [0, 1], 3 cero); 10: barrido
 };
 
 #if VERTEX
@@ -54,6 +54,8 @@ Out main(float4 pos : SV_Position)
     else if (kind == 1) o.color = asfloat(h);
     else if (kind == 2) o.color = float4(h % 65537) / 65536;
     else                o.color = 0;
+    // Barrido: todos los flotantes de 11 bits de mantisa, de 2^-14 a 1.
+    if (gFlags & 0x400) o.color = asfloat(0x38800000u + min(n, 28672u) * 4096);
 #if DEPTH
     // La segunda pasada repite la profundidad de la primera o se aparta muy poco.
     const uint d = Hash(n ^ 0x5bd1e995u);

@@ -108,7 +108,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** model RTX blending bit by bit
+- [ ] **Next:** explain what is left of the RTX, D24 and sRGB trilinear
 
 </td>
 <td>
@@ -117,6 +117,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 - [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
 - [ ] H2 with VRAM written by the CPU<br><sub>enable Resizable BAR in the BIOS</sub>
 - [ ] H2 with DirectStorage<br><sub>download its SDK</sub>
+- [ ] Repeat the frame timings<br><sub>with the graphics card free</sub>
 
 </td>
 <td>
@@ -745,14 +746,33 @@ Maximum steps from the ideal:
 - **The depth test is exact on both** with the values already converted: 0 wrong pixels with `<`, `<=`,
   `=` and `>`, even though the second pass is extremely close to the first.
 
+**How the RTX does it, bit by bit.** The program compares each result with a model fitted to what it
+returns. It matches in 100% of the pixels in the 16 format rows, the 20 blending ones, D16 and D32; in D24,
+in 99.91%:
+
+- **To integers:** it truncates the value to 4 bits more than the format and from there goes to the nearest
+  one, with ties going down. The 2-bit alpha comes from the 10-bit code, and in sRGB it uses a table of
+  255 thresholds.
+- **Integer blending:** it first converts color and alpha to the format, and then blends with integers,
+  rounding. That is why it is up to 1.35 steps away with alpha.
+- **sRGB blending:** it encodes the color to 8 bits, reads it back with its table, blends with 16-bit floats
+  and encodes the result.
+- **RGBA16 FLOAT blending:** it truncates color and alpha to 16 bits, and rounds 1 - alpha to the nearest one.
+  Each product is truncated to 2 bits more than the largest, with a mark if it lost anything, and the sum
+  goes to even.
+
+Both sRGB tables are measured on the adapter itself at the start. WARP is not like this model: for
+example, with alpha in RGBA8 it matches in 84%.
+
 **What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth,
 blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 45 rows and WARP, 41. It
-is 20 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 29
-deliberate errors 28 are detected; the other one only changes an informative column.
+is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 29
+deliberate errors 28 are detected; the other one only changes an informative column. Another 19 in the RTX
+model all drop below 100% in some row.
 
 > [!NOTE]
 > Stencil, dithering, and blending with several outputs or logic are not looked at. How AMD
-> rounds is unknown, and RTX blending is not modeled bit by bit.
+> rounds is unknown. The model is empirical, from this RTX, and only with the five blends in the table.
 
 ## What a PASS proves
 

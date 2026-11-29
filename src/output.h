@@ -77,6 +77,85 @@ double DecodeChannel(const OutputFormat& f, UINT channel, uint32_t code) {
     return f.kind == 'l' && channel < 3 ? SrgbToLinear(v) : v;
 }
 
+// ---- modelo de la RTX 4070 SUPER, ajustado a lo que devuelve
+
+double RoundHalf(double v) {  // al flotante de 16 bits más cercano, los empates al par
+    if (v == 0) return 0;
+    const double ulp = std::ldexp(1.0, std::max(std::ilogb(v), -14) - 10);
+    return std::nearbyint(v / ulp) * ulp;
+}
+
+double TruncateHalf(double v) {
+    const double ulp = std::ldexp(1.0, std::max(v == 0 ? -14 : std::ilogb(v), -14) - 10);
+    return std::trunc(v / ulp) * ulp;
+}
+
+// A un entero con 4 bits de más, truncando, y de ahí al más cercano; los empates, hacia abajo.
+uint32_t NvidiaUnorm(double v, int bits) {
+    const double scale = std::ldexp(1.0, bits + 4);
+    return static_cast<uint32_t>(std::ceil(std::floor(v * scale) * ((1 << bits) - 1) / scale - 0.5));
+}
+
+struct SrgbTables {
+    double read[256];      // lo que da cada código al leerlo
+    double write[2][255];  // a partir de qué valor se guarda el código siguiente, en el color y en el alfa
+};
+
+uint32_t NvidiaEncode(const OutputFormat& f, UINT channel, double v, const SrgbTables& srgb) {
+    if (f.kind == 'f' || f.kind == 'p') return EncodeChannel(f, channel, v, false);
+    if (std::isnan(v)) return 0;
+    if (f.kind == 's') {
+        const int code = static_cast<int>(std::ceil(std::floor(std::min(std::abs(v), 1.0) * 2048) * 127 / 2048 - 0.5));
+        return static_cast<uint32_t>(v < 0 ? -code : code) & 0xFF;
+    }
+    v = std::clamp(v, 0.0, 1.0);
+    if (f.kind == 'l') {
+        const double(&table)[255] = srgb.write[channel == 3];
+        return static_cast<uint32_t>(std::upper_bound(table, table + 255, v) - table);
+    }
+    if (f.bits[channel] == 2) return (NvidiaUnorm(v, 10) + 128) / 320;
+    return NvidiaUnorm(v, f.bits[channel]);
+}
+
+// s * fs + d * fd con flotantes de 16 bits: cada producto se trunca a 2 bits más que el mayor y guarda si
+// ha perdido algo; la suma se redondea al par.
+double NvidiaSum(double s, double fs, double d, double fd) {
+    auto exponent = [](double a, double b) { return a == 0 || b == 0 ? -1000 : std::ilogb(a) + std::ilogb(b); };
+    const int largest = std::max(exponent(s, fs), exponent(d, fd));
+    if (largest == -1000) return 0;
+    const double quantum = std::ldexp(1.0, largest - 12);
+    double sum = 0;
+    for (const double p : {s * fs, d * fd}) {
+        const double kept = std::trunc(p / quantum) * quantum;
+        sum += kept == p ? kept : kept + std::copysign(quantum / 2, p);
+    }
+    return RoundHalf(sum);
+}
+
+// El código que guarda la RTX al mezclar. `src` es el color del shader y `dst`, el código que había.
+uint32_t NvidiaBlend(const OutputFormat& f, UINT channel, D3D12_BLEND_OP op, D3D12_BLEND factor, const float src[4], uint32_t dst, const SrgbTables& srgb) {
+    const bool multiply = factor == D3D12_BLEND_DEST_COLOR, alpha = factor == D3D12_BLEND_SRC_ALPHA;
+    if (f.kind == 'u') {  // enteros: el color se convierte antes de mezclar
+        const uint32_t max = (1u << f.bits[channel]) - 1, s = NvidiaEncode(f, channel, src[channel], srgb), a = NvidiaUnorm(std::clamp(static_cast<double>(src[3]), 0.0, 1.0), f.bits[channel]);
+        if (op == D3D12_BLEND_OP_MIN) return std::min(s, dst);
+        if (op == D3D12_BLEND_OP_REV_SUBTRACT) return dst > s ? dst - s : 0;
+        if (multiply) return (2 * s * dst + max) / (2 * max);
+        if (alpha) return (2 * (s * a + dst * (max - a)) + max) / (2 * max);
+        return std::min(max, s + dst);
+    }
+    const bool encoded = f.kind == 'l';  // sRGB: el color se codifica a 8 bits y se vuelve a leer
+    const double s = encoded ? srgb.read[NvidiaEncode(f, channel, src[channel], srgb)] : TruncateHalf(src[channel]);
+    const double d = encoded ? srgb.read[dst] : HalfToFloat(dst);
+    const double a = TruncateHalf(encoded ? NvidiaEncode(f, 3, src[3], srgb) / 255.0 : src[3]);
+    double v = 0;
+    if (op == D3D12_BLEND_OP_MIN)               v = std::min(s, d);
+    else if (op == D3D12_BLEND_OP_REV_SUBTRACT) v = NvidiaSum(-s, 1, d, 1);
+    else if (multiply)                          v = NvidiaSum(s, d, 0, 0);
+    else if (alpha)                             v = NvidiaSum(s, a, d, RoundHalf(1 - a));
+    else                                        v = NvidiaSum(s, 1, d, 1);
+    return encoded ? NvidiaEncode(f, channel, v, srgb) : EncodeFloat(v, 10, true, true);
+}
+
 // Posición de un código en su escala, para poder restar dos. Un NaN no tiene.
 int64_t CodeOrder(const OutputFormat& f, UINT channel, uint32_t code, bool& nan) {
     const int bits = f.bits[channel];
@@ -341,6 +420,32 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
     };
     auto percent = [](size_t n, size_t total) { return 100.0 * static_cast<double>(n) / static_cast<double>(std::max<size_t>(1, total)); };
 
+    // Las dos tablas de sRGB de este adaptador: al leer, de una textura; al escribir, de un barrido.
+    SrgbTables srgb;
+    {
+        std::vector<uint8_t> codes(static_cast<size_t>(kBcSide) * kBcSide * 4);
+        for (size_t i = 0; i < codes.size(); ++i) codes[i] = static_cast<uint8_t>(i / 4);
+        const std::vector<uint8_t> read = ReadBinary(shaderDir / "bc_read.cso");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
+        pd.pRootSignature = root.Get();
+        pd.CS             = {read.data(), read.size()};
+        ComPtr<ID3D12PipelineState> pso;
+        Check(g.device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pso)), "CreateComputePipelineState (sRGB)");
+        const auto values = ReadOnGpu(g, root.Get(), pso.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, kBcSide, {codes}, kBcSide / 8);
+        for (UINT c = 0; c < 256; ++c) srgb.read[c] = values[static_cast<size_t>(c) * 4];
+        const auto sweepPso = createPso(kRgba8s.format, nullptr, DXGI_FORMAT_UNKNOWN, D3D12_COMPARISON_FUNC_ALWAYS, false);
+        const auto sweep = RunOutputPasses(g, root.Get(), kRgba8s, DXGI_FORMAT_UNKNOWN, {{sweepPso.Get(), 0x400}}).color[0];
+        for (auto& table : srgb.write)
+            for (double& w : table) w = 2;
+        for (UINT n = 28673; n-- > 0;) {
+            const uint32_t bits = 0x38800000u + n * 4096;
+            float v;
+            std::memcpy(&v, &bits, 4);
+            for (UINT k = 0; k < 2; ++k)
+                for (UINT c = 0; c < sweep[static_cast<size_t>(n) * 4 + 3 * k]; ++c) srgb.write[k][c] = v;
+        }
+    }
+
     size_t failed = 0;
     auto pad = [](const char* text, int width) {
         int letters = 0;
@@ -350,14 +455,14 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
 
     std::printf("\n=== Formatos de salida: %u píxeles por fila ===\n", kOutputPixels);
     pad("formato", 16);
-    std::printf(" | valores     | iguales, al más cercano | iguales, truncando | pasos del ideal, máx. | NaN bien | veredicto\n");
+    std::printf(" | valores     | iguales, al más cercano | iguales, truncando | pasos del ideal, máx. | NaN bien | iguales al modelo RTX | veredicto\n");
     for (const auto& f : {kRgba8, kRgba8s, kRgb10a2, kR16, kR8s, kRgba16f, kRg11b10, kR32f}) {
         const bool floating = f.kind == 'f' || f.kind == 'p';
         const auto pso = createPso(f.format, nullptr, DXGI_FORMAT_UNKNOWN, D3D12_COMPARISON_FUNC_ALWAYS, false);
         for (const UINT kind : {0u, 1u}) {
             const auto image = RunOutputPasses(g, root.Get(), f, DXGI_FORMAT_UNKNOWN, {{pso.Get(), kind << 8}}).color[0];
             // Al perder precisión, los flotantes truncan (lo pide la especificación).
-            size_t total = 0, nearest = 0, truncated = 0, nans = 0, goodNans = 0;
+            size_t total = 0, nearest = 0, truncated = 0, nans = 0, goodNans = 0, rtx = 0;
             double worst = 0;
             for (UINT n = 0; n < kOutputPixels; ++n) {
                 float v[4];
@@ -374,6 +479,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                     ++total;
                     nearest += got == EncodeChannel(f, c, v[c]);
                     truncated += got == EncodeChannel(f, c, v[c], false);
+                    rtx += got == NvidiaEncode(f, c, v[c], srgb);
                     if (!floating) worst = std::max(worst, StepsOff(f, c, v[c], got));
                 }
             }
@@ -385,7 +491,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
             else          std::printf("                  - | %21.4f |", worst);
             if (nans) std::printf(" %7.2f%% |", percent(goodNans, nans));
             else      std::printf("        - |");
-            std::printf(" %s\n", pass ? "PASS" : "FAIL");
+            std::printf(" %19.4f%% | %s\n", percent(rtx, total), pass ? "PASS" : "FAIL");
         }
     }
 
@@ -401,7 +507,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                                 {"mínimo", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_MIN}};
     std::printf("\n=== Mezcla: %u píxeles por fila (pasos del formato; en sRGB, de 1/255 lineal; en flotante, del mayor operando) ===\n", kOutputPixels);
     pad("formato", 16);
-    std::printf(" | mezcla   | iguales al ideal redondeado | pasos del ideal, máx. | veredicto\n");
+    std::printf(" | mezcla   | iguales al ideal redondeado | pasos del ideal, máx. | iguales al modelo RTX | veredicto\n");
     for (const auto& f : {kRgba8, kRgba8s, kRgb10a2, kRgba16f}) {
         const auto first = createPso(f.format, nullptr, DXGI_FORMAT_UNKNOWN, D3D12_COMPARISON_FUNC_ALWAYS, false);
         for (const auto& b : blends) {
@@ -415,13 +521,14 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
             bd.BlendOpAlpha   = D3D12_BLEND_OP_ADD;
             const auto second = createPso(f.format, &bd, DXGI_FORMAT_UNKNOWN, D3D12_COMPARISON_FUNC_ALWAYS, false);
             const auto images = RunOutputPasses(g, root.Get(), f, DXGI_FORMAT_UNKNOWN, {{first.Get(), 2u << 8}, {second.Get(), (2u << 8) | 1}});
-            size_t total = 0, equal = 0;
+            size_t total = 0, equal = 0, rtx = 0;
             double worst = 0;
             for (UINT n = 0; n < kOutputPixels; ++n) {
                 float src[4];
                 OutputColor(n, (2u << 8) | 1, src);
                 for (UINT c = 0; c < 3; ++c) {
-                    const double s = src[c], d = DecodeChannel(f, c, ReadCode(f, &images.color[0][static_cast<size_t>(n) * f.bytes], c)), a = src[3];
+                    const uint32_t before = ReadCode(f, &images.color[0][static_cast<size_t>(n) * f.bytes], c);
+                    const double s = src[c], d = DecodeChannel(f, c, before), a = src[3];
                     const double v = b.op == D3D12_BLEND_OP_MIN            ? std::min(s, d)
                                      : b.op == D3D12_BLEND_OP_REV_SUBTRACT ? d - s
                                      : b.src == D3D12_BLEND_SRC_ALPHA      ? s * a + d * (1 - a)
@@ -430,6 +537,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                     const uint32_t got = ReadCode(f, &images.color[1][static_cast<size_t>(n) * f.bytes], c);
                     ++total;
                     equal += got == EncodeChannel(f, c, v, f.kind != 'f');  // los flotantes, truncando
+                    rtx += got == NvidiaBlend(f, c, b.op, b.src, src, before, srgb);
                     const double largest = std::max({s, d, std::abs(v)});
                     const double off = f.kind == 'u'   ? StepsOff(f, c, v, got)
                                        : f.kind == 'l' ? std::abs(DecodeChannel(f, c, got) - std::clamp(v, 0.0, 1.0)) * 255
@@ -443,7 +551,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
             pad(f.name, 16);
             std::printf(" |");
             pad(b.name, 8);
-            std::printf("| %26.4f%% | %21.4f | %s\n", percent(equal, total), worst, pass ? "PASS" : "FAIL");
+            std::printf("| %26.4f%% | %21.4f | %20.4f%% | %s\n", percent(equal, total), worst, percent(rtx, total), pass ? "PASS" : "FAIL");
         }
     }
 
@@ -458,12 +566,12 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                                                                    {D3D12_COMPARISON_FUNC_EQUAL, "igual"}, {D3D12_COMPARISON_FUNC_GREATER, "mayor"}};
     std::printf("\n=== Profundidad: %u píxeles por fila; la segunda pasada repite la profundidad o se aparta muy poco ===\n", kOutputPixels);
     pad("formato", 16);
-    std::printf(" | iguales al ideal redondeado | pasos del ideal, máx. | pruebas mal (<, <=, =, >) | veredicto\n");
+    std::printf(" | iguales al ideal redondeado | pasos del ideal, máx. | pruebas mal (<, <=, =, >) | iguales al modelo RTX | veredicto\n");
     for (const auto& d : depths) {
         const auto always = createPso(kR32f.format, nullptr, d.format, D3D12_COMPARISON_FUNC_ALWAYS, true);
         // Los códigos que guarda la GPU para la profundidad de cada pasada.
         std::vector<uint32_t> stored[2];
-        size_t equal = 0;
+        size_t equal = 0, rtx = 0;
         double worst = 0;
         for (UINT pass = 0; pass < 2; ++pass) {
             const auto depth = RunOutputPasses(g, root.Get(), kR32f, d.format, {{always.Get(), (3u << 8) | pass}}).depth;
@@ -477,10 +585,12 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                     float f;
                     std::memcpy(&f, &code, 4);
                     equal += f == z;
+                    rtx += f == z;
                     worst = std::max(worst, f == z ? 0.0 : 1e9);
                 } else {
                     const double scaled = static_cast<double>(z) * ((1 << d.bits) - 1);
                     equal += code == std::floor(scaled + 0.5);
+                    rtx += code == NvidiaUnorm(z, d.bits);
                     worst = std::max(worst, std::abs(code - scaled));
                 }
             }
@@ -506,7 +616,8 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
         const bool pass = worst <= (d.bits ? kConvertMargin : 0) && wrong[0] + wrong[1] + wrong[2] + wrong[3] == 0;
         failed += !pass;
         pad(d.name, 16);
-        std::printf(" | %26.4f%% | %21.4f | %5zu %5zu %5zu %5zu    | %s\n", percent(equal, 2 * kOutputPixels), worst, wrong[0], wrong[1], wrong[2], wrong[3], pass ? "PASS" : "FAIL");
+        std::printf(" | %26.4f%% | %21.4f | %5zu %5zu %5zu %5zu    | %20.4f%% | %s\n", percent(equal, 2 * kOutputPixels), worst, wrong[0], wrong[1], wrong[2], wrong[3],
+                    percent(rtx, 2 * kOutputPixels), pass ? "PASS" : "FAIL");
     }
     std::printf("\n=== Resolver MSAA: %u píxeles por fila (pasos del formato; en flotante, de 1/1024) ===\n", kOutputPixels);
     pad("formato", 16);
