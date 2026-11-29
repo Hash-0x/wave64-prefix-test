@@ -100,7 +100,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** why `WaveActiveMin` does not always ignore NaN in `float16_t`
+- [ ] **Next:** special cases in nested loops
 
 </td>
 <td>
@@ -361,7 +361,7 @@ The special-case test covers NaN, infinities, signed zeros and denormals, also i
 | Case | RTX 4070 SUPER | WARP | The translation |
 |---|---|---|---|
 | NaN in `WaveActiveMin`/`Max`, `float` | ignores them (100%) | ignores them (100%) | ignores them |
-| NaN in `WaveActiveMin`/`Max`, `float16_t` | ignores them 96–97% of the time | ignores them (100%) | ignores them |
+| NaN in `WaveActiveMin`/`Max`, `float16_t` | **no**: 96–97%, and different in each lane | ignores them (100%) | ignores them |
 | Denormals flushed: also in minimum and maximum? | yes (100%) | yes | yes |
 | Sign of the minimum of +0 and −0, `float` | −0 (100%) | depends on order (56%) | −0 |
 | Every active lane is NaN and the wave is incomplete | ±FLT_MAX | ±infinity | NaN |
@@ -369,6 +369,14 @@ The special-case test covers NaN, infinities, signed zeros and denormals, also i
 
 A first version did not flush denormals in the minimum and gave PASS, because the reference
 had the same mistake; the comparison with the physical wave revealed it.
+
+**Why `float16_t` fails on the RTX 4070 SUPER.** It behaves like a butterfly reduction: each
+lane combines with its partner at distance 16, 8, 4, 2 and 1, keeping `a < b ? a : b`. With a
+NaN that comparison is false, so the NaN jumps to the partner at every step, ends up in the
+mirror lane (31 − n) and erases partial minimums along the way. That is why `WaveActiveMin`
+gives different results in lanes of the same wave. This model reproduces the 1,048,576 values
+of the minimum and those of the maximum, including the sign of zeros. It is an inference from
+the results: the driver's code is not public. It does not happen with `float`.
 
 With divergence, it adds that the NaN and infinities of inactive lanes do not leak in, and
 that a comparison with NaN does not take the lane out of the loop. The ±FLT_MAX and infinity

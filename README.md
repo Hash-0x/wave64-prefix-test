@@ -96,7 +96,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** por qué `WaveActiveMin` no siempre ignora los NaN en `float16_t`
+- [ ] **Siguiente:** casos especiales en bucles anidados
 
 </td>
 <td>
@@ -357,7 +357,7 @@ La de casos especiales cubre NaN, infinitos, ceros con signo y denormales, tambi
 | Caso | RTX 4070 SUPER | WARP | La traducción |
 |---|---|---|---|
 | NaN en `WaveActiveMin`/`Max`, `float` | los ignora (100 %) | los ignora (100 %) | los ignora |
-| NaN en `WaveActiveMin`/`Max`, `float16_t` | los ignora el 96–97 % | los ignora (100 %) | los ignora |
+| NaN en `WaveActiveMin`/`Max`, `float16_t` | **no**: 96–97 %, y distinto en cada lane | los ignora (100 %) | los ignora |
 | Denormales a cero: ¿también en mínimo y máximo? | sí (100 %) | sí | sí |
 | Signo del mínimo entre +0 y −0, `float` | −0 (100 %) | según el orden (56 %) | −0 |
 | Todas las lanes activas son NaN y la onda está incompleta | ±FLT_MAX | ±infinito | NaN |
@@ -365,6 +365,15 @@ La de casos especiales cubre NaN, infinitos, ceros con signo y denormales, tambi
 
 Una primera versión no ponía a cero los denormales en el mínimo y daba PASS, porque la
 referencia tenía el mismo error; lo reveló la comparación con la onda física.
+
+**Por qué falla `float16_t` en la RTX 4070 SUPER.** Se comporta como una reducción en
+mariposa: cada lane se combina con su pareja a distancia 16, 8, 4, 2 y 1, quedándose con
+`a < b ? a : b`. Con un NaN esa comparación es falsa, así que el NaN salta a la pareja en
+cada paso, acaba en la lane espejo (31 − n) y por el camino borra mínimos parciales. Por eso
+`WaveActiveMin` da resultados distintos en lanes de la misma onda. Este modelo reproduce los
+1 048 576 valores del mínimo y los del máximo, también el signo de los ceros. Es una
+inferencia a partir de los resultados: el código del driver no es público. Con `float` no
+ocurre.
 
 Con divergencia se añade que los NaN e infinitos de las lanes inactivas no se cuelen, y que
 una comparación con NaN no saque a la lane del bucle. La fila de ±FLT_MAX e infinito se

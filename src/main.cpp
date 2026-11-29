@@ -1211,11 +1211,24 @@ void CheckSpecial(const std::vector<Record>& rec64, const std::vector<Record>& r
 const char* const kSpecialNames[8] = {"solo denormales", "denormales y normales", "+inf", "+inf y -inf",
                                       "un NaN", "+0 y -0", "NaN e inf", "todo NaN"};
 
+// Reducción en mariposa que reproduce WaveActiveMin/Max con float16_t en la RTX 4070 SUPER:
+// cada lane se combina con su pareja a distancia 16, 8, 4, 2 y 1, sin tratar los NaN.
+std::vector<uint32_t> ButterflyHalf(std::vector<uint32_t> v, bool minimum) {
+    for (size_t distance = v.size() / 2; distance > 0; distance /= 2) {
+        const std::vector<uint32_t> old = v;
+        for (size_t j = 0; j < v.size(); ++j) {
+            const float a = HalfToFloat(old[j]), b = HalfToFloat(old[j ^ distance]);
+            v[j] = (minimum ? a < b : a > b) ? old[j] : old[j ^ distance];
+        }
+    }
+    return v;
+}
+
 // Diagnóstico: ¿coincide la onda física con la suma secuencial y con min/max sin NaN?
 void PrintSpecial(const char* title, const std::vector<Record>& physical, bool half, bool divergent, AddBits add) {
     std::map<std::pair<uint32_t, uint32_t>, std::vector<uint32_t>> waves;
     for (uint32_t k = 0; k < kNumElems; ++k) waves[{k / kLogicalWave, physical[k].waveId >> 16}].push_back(k);
-    size_t sum[8] = {}, lo[8] = {}, hi[8] = {};
+    size_t sum[8] = {}, lo[8] = {}, hi[8] = {}, model[2] = {};
     for (auto& entry : waves) {
         std::sort(entry.second.begin(), entry.second.end(), [&](uint32_t a, uint32_t b) {
             return (physical[a].waveId & 0xFF) < (physical[b].waveId & 0xFF);
@@ -1228,11 +1241,21 @@ void PrintSpecial(const char* title, const std::vector<Record>& physical, bool h
             lo[p] += SameBits(q.lane, w.lo[j], half);
             hi[p] += SameBits(q.laneCount, w.hi[j], half);
         }
+        if (!half || divergent) continue;
+        std::vector<uint32_t> x;
+        for (const uint32_t k : entry.second) x.push_back(MakeSpecial(k, half));
+        const std::vector<uint32_t> mn = ButterflyHalf(x, true), mx = ButterflyHalf(x, false);
+        for (size_t j = 0; j < x.size(); ++j) {
+            model[0] += SameBits(physical[entry.second[j]].lane, mn[j], half);
+            model[1] += SameBits(physical[entry.second[j]].laneCount, mx[j], half);
+        }
     }
     std::printf("\n=== %s: onda física igual a la referencia secuencial (%% de valores) ===\n", title);
     for (uint32_t p = 0; p < 8; ++p)
         std::printf("  %-22s suma %5.1f | min %5.1f | max %5.1f\n", kSpecialNames[p], sum[p] * 800.0 / kNumElems,
                     lo[p] * 800.0 / kNumElems, hi[p] * 800.0 / kNumElems);
+    if (half && !divergent)
+        std::printf("  Reducción en mariposa sin tratar NaN: min %zu y max %zu de %u valores\n", model[0], model[1], kNumElems);
 }
 
 // Diagnóstico: ¿con qué precisión calcula el driver min16float?
