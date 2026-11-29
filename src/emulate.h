@@ -44,6 +44,24 @@ std::vector<uint32_t> FilterImage(const std::vector<uint8_t>& image, UINT size, 
     return out;
 }
 
+// Los bloques BC1 con los extremos ya en 8 bits: R y B de cada uno, los dos G con el modo, y los índices.
+std::vector<uint8_t> PrepareBlocks(const std::vector<uint8_t>& blocks) {
+    std::vector<uint8_t> out(blocks.size() * 2);
+    for (size_t i = 0; i < blocks.size() / 8; ++i) {
+        uint32_t in[2], block[4] = {};
+        std::memcpy(in, &blocks[i * 8], 8);
+        const uint32_t c[2] = {in[0] & 0xFFFF, in[0] >> 16};
+        for (int k = 0; k < 2; ++k) {
+            block[k] = ((c[k] >> 11) * 33 >> 2) | ((c[k] & 31) * 33 >> 2) << 16;
+            block[2] |= (((c[k] >> 5) & 63) * 65 >> 4) << (8 * k);
+        }
+        block[2] |= c[0] > c[1] ? 0x80000000u : 0;
+        block[3] = in[1];
+        std::memcpy(&out[i * 16], block, 16);
+    }
+    return out;
+}
+
 // La misma imagen repetida times x times; rowBytes es el tamaño de una fila de texeles o bloques.
 std::vector<uint8_t> RepeatImage(const std::vector<uint8_t>& image, size_t rowBytes, UINT times) {
     std::vector<uint8_t> out;
@@ -59,6 +77,8 @@ size_t RunEmulate(Gpu& g, const fs::path& shaderDir) {
     const bool software = (g.desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
     const std::vector<uint8_t> blocks = MakeBlocks({"BC1", DXGI_FORMAT_BC1_UNORM, 8});
     const std::vector<uint8_t> nvidia = DecodeBc1Image(blocks, Lerp::Nvidia), amd = DecodeBc1Image(blocks, Lerp::Amd);
+
+    const std::vector<uint8_t> prepared = PrepareBlocks(blocks);
 
     struct Variant {
         const char* name;
@@ -77,6 +97,7 @@ size_t RunEmulate(Gpu& g, const fs::path& shaderDir) {
         {"filtro en el shader", "emulate_filter.cso", DXGI_FORMAT_BC1_UNORM, 1, &blocks, kEmulateSize * 2, &nvidia, false},
         {"BC1 y filtro en el shader (NVIDIA)", "emulate_nvidia.cso", DXGI_FORMAT_R32G32_UINT, 4, &blocks, kEmulateSize * 2, &nvidia, true},
         {"BC1 y filtro en el shader (AMD)", "emulate_amd.cso", DXGI_FORMAT_R32G32_UINT, 4, &blocks, kEmulateSize * 2, &amd, true},
+        {"igual, con bloques preparados", "emulate_prep.cso", DXGI_FORMAT_R32G32B32A32_UINT, 4, &prepared, kEmulateSize * 4, &amd, true},
     };
     D3D12_STATIC_SAMPLER_DESC sd{};
     sd.Filter   = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;

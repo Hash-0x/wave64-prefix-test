@@ -94,7 +94,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 |:--|:--|:--|
 | **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
 | **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
-| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both; imitating BC1 and the filter in the shader costs up to x8.8 |
+| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both; imitating BC1 and the filter in the shader costs up to x6.5 |
 
 ## What is left
 
@@ -107,7 +107,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** optimize sampling in the shader (H3)
+- [ ] **Next:** turn BC1 into BC7, which uses the same weights as AMD (H3)
 
 </td>
 <td>
@@ -196,7 +196,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 60 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 61 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -544,73 +544,78 @@ texture, with consecutive or random coordinates. Milliseconds, p50 of three runs
 
 | Variant | Equal to the CPU, RTX | Equal to the CPU, WARP | 2048², consecutive | 2048², random | 8192², consecutive | 8192², random |
 |---|---|---|---|---|---|---|
-| Coordinates only | — | — | 0.015–0.018 | 0.035–0.041 | 0.016–0.017 | 0.036–0.039 |
-| Hardware, BC1 | 100% | 21–26% | 0.044–0.049 | 0.437–0.440 | 0.044 | 0.459 |
-| Hardware, RGBA8 with AMD's BC1 | 100% | 22–27% | 0.045–0.046 | 0.583–0.587 | 0.045 | **4.66** |
-| Filter in the shader | 100% | 67% | 0.120–0.122 | 0.452–0.529 | 0.119 | 0.467–0.554 |
-| BC1 and filter in the shader, NVIDIA | 100% | **100%** | 0.372–0.374 | 0.443–0.534 | 0.374–0.375 | 0.457–0.566 |
-| BC1 and filter in the shader, AMD | 100% | **100%** | 0.386–0.388 | 0.508–0.514 | 0.387–0.388 | 0.542–0.545 |
+| Coordinates only | — | — | 0.015–0.018 | 0.036–0.041 | 0.016 | 0.036 |
+| Hardware, BC1 | 100% | 21–26% | 0.044–0.049 | 0.444–0.481 | 0.044–0.045 | 0.462 |
+| Hardware, RGBA8 with AMD's BC1 | 100% | 22–27% | 0.046 | 0.587–0.589 | 0.046 | **4.71–4.93** |
+| Filter in the shader | 100% | 67% | 0.121–0.122 | 0.457–0.530 | 0.120–0.121 | 0.468–0.556 |
+| BC1 and filter in the shader, NVIDIA (not optimized) | 100% | **100%** | 0.376–0.378 | 0.453–0.543 | 0.374–0.377 | 0.469–0.565 |
+| BC1 and filter in the shader, AMD | 100% | **100%** | 0.286–0.287 | 0.549–0.552 | 0.284–0.286 | 0.566–0.571 |
+| Same, with prepared blocks (twice the memory) | 100% | **100%** | 0.204 | 0.600–0.607 | 0.203–0.206 | 2.05–2.13 |
 
 - **It can be imitated exactly:** the shader gives the same as the CPU on both adapters and, with the
   NVIDIA formula, the same as the RTX hardware. On WARP the hardware does not, because it filters
   differently.
-- **With consecutive coordinates it costs x7.9–8.8:** 1000 million samples go from 2.6–2.9 ms to 23 ms.
-  Filtering in the shader without decoding, x2.4–2.8.
+- **With consecutive coordinates it costs x5.8–6.5:** 1000 million samples go from 2.6–2.9 ms to 17 ms.
+  Filtering in the shader without decoding, x2.5–2.8.
+- **How it was optimized:** the first version took 0.387 ms (x7.9–8.8). Packing channels in pairs and
+  looking the weights up in a table cuts it by 26%. `Gather` does not help, nor do branches for when all
+  four texels fall in one block. Keeping the endpoints already in 8 bits leaves it at x4.1–4.7, with
+  twice the memory.
 - **With random ones, memory rules:** imitating it costs x1.3 at most. Decoding to RGBA8 is free if the
-  texture fits in the GPU cache; if it does not (8192², 256 MB), x10.
+  texture fits in the GPU cache; if it does not (8192², 256 MB), x10–11. The prepared blocks of that
+  texture (64 MB) do not fit either, and cost x4.4–4.6.
 - **A detail of the filter:** in textures larger than 4096, the RTX truncates the coordinate to 1/256
   of a texel instead of rounding it (checked by hand up to 16384).
 
-Out of 16 deliberate errors in the shader, all 16 give FAIL on both adapters. Ten runs on the GPU and
+Out of 25 deliberate errors in the shader, all 25 give FAIL on both adapters. Ten runs on the GPU and
 three on WARP give the same results, with 0 debug layer errors and 0 warnings.
 
 > [!NOTE]
-> The shader is not optimized: it reads one block per texel. There is only bilinear BC1, with the RTX
-> filter, because AMD's is not public. Random measurements vary between runs, and the step of decoding
-> on load is not measured.
+> There is only bilinear BC1, with the RTX filter, because AMD's is not public. Random measurements vary
+> between runs, and the step of decoding or preparing on load is not measured. Other applications were
+> using the graphics card while measuring.
 
 ## All three together
 
 `--frame` puts waves with divergence (150 dispatches), bilinear BC1 sampling (55, with consecutive
 coordinates) and 48 MB of new textures read by another shader into the same frame. Without imitating
-anything, waves and sampling take about the same, some 2.5 ms. GPU milliseconds on the RTX, three runs
-of 400 frames; "sum" is the frame without imitation plus what each part adds on its own:
+anything, waves and sampling take about the same, some 2.5 ms. GPU milliseconds on the RTX, six runs
+of 400 frames with other applications using the card; "sum" is the frame without imitation plus what each part adds on its own:
 
 | Waves (H1) | Sampling (H3) | Streaming (H2) | p50 | p99 | Sum |
 |---|---|---|---|---|---|
-| physical | hardware | nothing | 5.27–5.29 | 5.8–5.9 | — |
-| emulated | hardware | nothing | 11.45–11.46 | 12.1–12.2 | — |
-| physical | in the shader | nothing | 24.85–24.87 | 25.6–25.7 | — |
-| emulated | in the shader | nothing | 30.83–30.95 | 31.9–32.1 | 31.0 |
-| physical | hardware | direct queue | 7.27–7.29 | 8.1–8.2 | — |
-| emulated | hardware | direct queue | 13.55–13.58 | 14.3–14.6 | 13.4–13.5 |
-| physical | in the shader | direct queue | 26.54–26.62 | 27.4–29.1 | 26.9 |
-| emulated | in the shader | direct queue | 32.82–32.90 | 33.8–34.0 | 33.0 |
-| physical | hardware | copy queue | 5.30–5.31 | 6.0–6.2 | — |
-| emulated | hardware | copy queue | 11.46–11.48 | 12.2–12.4 | 11.5 |
-| physical | in the shader | copy queue | 24.73–24.99 | 25.7–25.9 | 24.9 |
-| emulated | in the shader | copy queue | 30.83–30.91 | 31.8–32.1 | 31.1 |
+| physical | hardware | nothing | 5.21–5.52 | 5.9–6.9 | — |
+| emulated | hardware | nothing | 11.39–12.10 | 12.3–13.4 | — |
+| physical | in the shader | nothing | 18.87–19.87 | 20.4–21.4 | — |
+| emulated | in the shader | nothing | 25.16–26.53 | 26.8–29.4 | 24.9–26.5 |
+| physical | hardware | direct queue | 7.26–7.97 | 8.2–9.4 | — |
+| emulated | hardware | direct queue | 13.62–14.69 | 14.8–15.9 | 13.5–14.7 |
+| physical | in the shader | direct queue | 21.19–21.88 | 23.0–24.1 | 21.2–22.2 |
+| emulated | in the shader | direct queue | 27.25–28.63 | 28.4–30.4 | 27.4–29.0 |
+| physical | hardware | copy queue | 5.29–5.52 | 6.3–7.4 | — |
+| emulated | hardware | copy queue | 11.46–12.30 | 12.6–14.7 | 11.3–12.3 |
+| physical | in the shader | copy queue | 19.10–20.01 | 20.6–21.9 | 18.8–19.9 |
+| emulated | in the shader | copy queue | 25.44–26.34 | 26.6–28.2 | 24.8–26.7 |
 
-- **The costs add up:** the total stays within 1.2% of the sum of the parts, so they neither get in
-  each other's way nor hide each other.
-- **For the same starting work, imitated textures weigh the most:** they add 19.6 ms, waves 6.2 ms and
-  uploading 48 MB 2.0 ms on the direct queue or almost nothing on the copy queue.
+- **The costs add up:** with the card free and the shader not optimized, the total stayed within 1.2%
+  of the sum of the parts. In these six, with noise, up to 8.3%, with no clear trend.
+- **For the same starting work, imitated textures weigh the most:** they add 13.5–14.6 ms (19.6
+  not optimized), waves 6.0–6.8 and uploading 48 MB, 1.9–2.7 on the direct queue and almost nothing on the copy queue.
 - **But they are not always needed:** emulated waves are necessary for the result to be correct.
   Imitating textures is only so to match BC1 to BC5 bit by bit; BC6H and BC7 already come out exact.
 - **For each millisecond affected:** the waves in this test become 3.6 ms (from 1.2 to 8.8 in other
-  variants) and imitated sampling 8 or 9, although with random coordinates it barely changes. Streaming
+  variants) and imitated sampling about 6, although with random coordinates it barely changes. Streaming
   depends on the MB, not on the frame.
 - **Conclusion so far:** with streaming on the copy queue and hardware textures, H1 weighs the most.
   From disk, H2 rules beyond 48 MB per frame, and if BC1 to BC5 must match bit by bit, H3 rules.
 
 Each combination checks all three results: the tiles the shader saw, what the waves wrote and what came
-out of the sampling. All 12 pass in four runs, one with the debug layer (0 errors and 0 warnings). Out
+out of the sampling. All 12 pass in the six runs and in another with the debug layer (0 errors and 0 warnings). Out
 of seven deliberate errors, all seven give FAIL.
 
 > [!NOTE]
 > How much of each there is in a real frame is unknown: this is synthetic and compute only. The waves
-> are a middle case (divergence in groups of 64), sampling in the shader is not optimized and streaming
-> comes from memory, not from disk. It was not run on WARP.
+> are a middle case (divergence in groups of 64) and streaming comes from memory, not from disk. It was not run on WARP.
 
 ## What a PASS proves
 

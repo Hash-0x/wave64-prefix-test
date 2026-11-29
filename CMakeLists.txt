@@ -113,6 +113,7 @@ add_cs_shader(emulate_hw shaders/emulate.hlsl cs_6_0)
 add_cs_shader(emulate_filter shaders/emulate.hlsl cs_6_0 -D FILTER=1)
 add_cs_shader(emulate_nvidia shaders/emulate.hlsl cs_6_0 -D DECODE=1)
 add_cs_shader(emulate_amd shaders/emulate.hlsl cs_6_0 -D DECODE=2)
+add_cs_shader(emulate_prep shaders/emulate.hlsl cs_6_0 -D DECODE=3)
 add_cs_shader(emulate_empty shaders/emulate.hlsl cs_6_0 -D EMPTY=1)
 # Ruta 1 (diagnóstico): WavePrefixSum con la onda física por defecto.
 add_cs_shader(prefix_wave_default  shaders/prefix_wave.hlsl      cs_6_0)

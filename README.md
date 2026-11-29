@@ -90,7 +90,7 @@ ejecutado en la GPU.
 |:--|:--|:--|
 | **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
 | **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho; desde un NVMe a 60 fps, 48 MB por fotograma llegan a tiempo y 64 MB no |
-| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | 🟡 En curso | BC6H y BC7 se decodifican exactos; BC1–BC5 se apartan del ideal hasta 7 pasos de 255 en la RTX y 1,65 en WARP; el filtrado, menos de 3/256 en los dos; imitar BC1 y el filtro en el shader cuesta hasta x8,8 |
+| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | 🟡 En curso | BC6H y BC7 se decodifican exactos; BC1–BC5 se apartan del ideal hasta 7 pasos de 255 en la RTX y 1,65 en WARP; el filtrado, menos de 3/256 en los dos; imitar BC1 y el filtro en el shader cuesta hasta x6,5 |
 
 ## Qué falta por hacer
 
@@ -103,7 +103,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** optimizar el muestreo en el shader (H3)
+- [ ] **Siguiente:** pasar BC1 a BC7, que usa los mismos pesos que AMD (H3)
 
 </td>
 <td>
@@ -192,7 +192,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Compilar con CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 60 shaders salen idénticos
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 61 shaders salen idénticos
 byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
@@ -540,73 +540,78 @@ coordenadas seguidas o al azar. Milisegundos, p50 de tres ejecuciones en la RTX:
 
 | Variante | Iguales a la CPU, RTX | Iguales a la CPU, WARP | 2048², seguidas | 2048², al azar | 8192², seguidas | 8192², al azar |
 |---|---|---|---|---|---|---|
-| Solo coordenadas | — | — | 0,015–0,018 | 0,035–0,041 | 0,016–0,017 | 0,036–0,039 |
-| Hardware, BC1 | 100 % | 21–26 % | 0,044–0,049 | 0,437–0,440 | 0,044 | 0,459 |
-| Hardware, RGBA8 con el BC1 de AMD | 100 % | 22–27 % | 0,045–0,046 | 0,583–0,587 | 0,045 | **4,66** |
-| Filtro en el shader | 100 % | 67 % | 0,120–0,122 | 0,452–0,529 | 0,119 | 0,467–0,554 |
-| BC1 y filtro en el shader, NVIDIA | 100 % | **100 %** | 0,372–0,374 | 0,443–0,534 | 0,374–0,375 | 0,457–0,566 |
-| BC1 y filtro en el shader, AMD | 100 % | **100 %** | 0,386–0,388 | 0,508–0,514 | 0,387–0,388 | 0,542–0,545 |
+| Solo coordenadas | — | — | 0,015–0,018 | 0,036–0,041 | 0,016 | 0,036 |
+| Hardware, BC1 | 100 % | 21–26 % | 0,044–0,049 | 0,444–0,481 | 0,044–0,045 | 0,462 |
+| Hardware, RGBA8 con el BC1 de AMD | 100 % | 22–27 % | 0,046 | 0,587–0,589 | 0,046 | **4,71–4,93** |
+| Filtro en el shader | 100 % | 67 % | 0,121–0,122 | 0,457–0,530 | 0,120–0,121 | 0,468–0,556 |
+| BC1 y filtro en el shader, NVIDIA (sin optimizar) | 100 % | **100 %** | 0,376–0,378 | 0,453–0,543 | 0,374–0,377 | 0,469–0,565 |
+| BC1 y filtro en el shader, AMD | 100 % | **100 %** | 0,286–0,287 | 0,549–0,552 | 0,284–0,286 | 0,566–0,571 |
+| Igual, con bloques preparados (el doble de memoria) | 100 % | **100 %** | 0,204 | 0,600–0,607 | 0,203–0,206 | 2,05–2,13 |
 
 - **Se puede imitar exacto:** el shader da lo mismo que la CPU en los dos adaptadores, y con la fórmula
   de NVIDIA, lo mismo que el hardware de la RTX. En WARP el hardware no, porque filtra de otra forma.
-- **Con coordenadas seguidas cuesta x7,9–8,8:** 1000 millones de muestras pasan de 2,6–2,9 ms a 23 ms.
-  Filtrar en el shader sin decodificar, x2,4–2,8.
+- **Con coordenadas seguidas cuesta x5,8–6,5:** 1000 millones de muestras pasan de 2,6–2,9 ms a 17 ms.
+  Filtrar en el shader sin decodificar, x2,5–2,8.
+- **Cómo se ha optimizado:** la primera versión tardaba 0,387 ms (x7,9–8,8). Empaquetar los canales de dos
+  en dos y mirar los pesos en una tabla la baja un 26 %. No ayudan `Gather` ni las ramas para cuando los
+  cuatro texeles caen en un bloque. Guardar los extremos ya en 8 bits la deja en x4,1–4,7, con el doble
+  de memoria.
 - **Al azar manda la memoria:** imitarlo cuesta como mucho x1,3. Decodificar a RGBA8 sale gratis si la
-  textura cabe en la caché de la GPU; si no cabe (8192², 256 MB), x10.
+  textura cabe en la caché de la GPU; si no cabe (8192², 256 MB), x10–11. Los bloques preparados de esa
+  textura (64 MB) tampoco caben, y cuestan x4,4–4,6.
 - **Un detalle del filtro:** en texturas de más de 4096, la RTX trunca la coordenada a 1/256 de texel
   en vez de redondearla (comprobado a mano hasta 16384).
 
-De 16 errores a propósito en el shader, los 16 dan FAIL en los dos adaptadores. Diez ejecuciones en la
+De 25 errores a propósito en el shader, los 25 dan FAIL en los dos adaptadores. Diez ejecuciones en la
 GPU y tres en WARP dan los mismos resultados, con 0 errores y 0 avisos de la capa de depuración.
 
 > [!NOTE]
-> El shader no está optimizado: lee un bloque por cada texel. Solo hay BC1 bilineal, con el filtro de la
-> RTX, porque el de AMD no es público. Las medidas al azar varían entre ejecuciones y no se mide el
-> paso de decodificar al cargar.
+> Solo hay BC1 bilineal, con el filtro de la RTX, porque el de AMD no es público. Las medidas al azar
+> varían entre ejecuciones y no se mide el paso de decodificar o preparar al cargar. Al medir había otras
+> aplicaciones usando la gráfica.
 
 ## Las tres juntas
 
 `--frame` mete en un mismo fotograma ondas con divergencia (150 dispatches), muestreo bilineal de BC1
 (55, con coordenadas seguidas) y 48 MB de texturas nuevas que otro shader lee. Sin imitar nada, las
-ondas y el muestreo tardan parecido, unos 2,5 ms. Milisegundos de GPU en la RTX, tres ejecuciones de 400
-fotogramas; «suma» es el fotograma sin imitar más lo que añade cada parte por separado:
+ondas y el muestreo tardan parecido, unos 2,5 ms. Milisegundos de GPU en la RTX, seis ejecuciones de 400
+fotogramas con otras aplicaciones usando la gráfica; «suma» es el fotograma sin imitar más lo que añade cada parte por separado:
 
 | Ondas (H1) | Muestreo (H3) | Streaming (H2) | p50 | p99 | Suma |
 |---|---|---|---|---|---|
-| físicas | hardware | nada | 5,27–5,29 | 5,8–5,9 | — |
-| emuladas | hardware | nada | 11,45–11,46 | 12,1–12,2 | — |
-| físicas | en el shader | nada | 24,85–24,87 | 25,6–25,7 | — |
-| emuladas | en el shader | nada | 30,83–30,95 | 31,9–32,1 | 31,0 |
-| físicas | hardware | cola directa | 7,27–7,29 | 8,1–8,2 | — |
-| emuladas | hardware | cola directa | 13,55–13,58 | 14,3–14,6 | 13,4–13,5 |
-| físicas | en el shader | cola directa | 26,54–26,62 | 27,4–29,1 | 26,9 |
-| emuladas | en el shader | cola directa | 32,82–32,90 | 33,8–34,0 | 33,0 |
-| físicas | hardware | cola de copia | 5,30–5,31 | 6,0–6,2 | — |
-| emuladas | hardware | cola de copia | 11,46–11,48 | 12,2–12,4 | 11,5 |
-| físicas | en el shader | cola de copia | 24,73–24,99 | 25,7–25,9 | 24,9 |
-| emuladas | en el shader | cola de copia | 30,83–30,91 | 31,8–32,1 | 31,1 |
+| físicas | hardware | nada | 5,21–5,52 | 5,9–6,9 | — |
+| emuladas | hardware | nada | 11,39–12,10 | 12,3–13,4 | — |
+| físicas | en el shader | nada | 18,87–19,87 | 20,4–21,4 | — |
+| emuladas | en el shader | nada | 25,16–26,53 | 26,8–29,4 | 24,9–26,5 |
+| físicas | hardware | cola directa | 7,26–7,97 | 8,2–9,4 | — |
+| emuladas | hardware | cola directa | 13,62–14,69 | 14,8–15,9 | 13,5–14,7 |
+| físicas | en el shader | cola directa | 21,19–21,88 | 23,0–24,1 | 21,2–22,2 |
+| emuladas | en el shader | cola directa | 27,25–28,63 | 28,4–30,4 | 27,4–29,0 |
+| físicas | hardware | cola de copia | 5,29–5,52 | 6,3–7,4 | — |
+| emuladas | hardware | cola de copia | 11,46–12,30 | 12,6–14,7 | 11,3–12,3 |
+| físicas | en el shader | cola de copia | 19,10–20,01 | 20,6–21,9 | 18,8–19,9 |
+| emuladas | en el shader | cola de copia | 25,44–26,34 | 26,6–28,2 | 24,8–26,7 |
 
-- **Los costes se suman:** el total no se aparta más de un 1,2 % de la suma de las partes, así que no
-  se estorban ni se tapan entre sí.
-- **A igual trabajo de partida, pesan las texturas imitadas:** añaden 19,6 ms, las ondas 6,2 ms y subir
-  48 MB 2,0 ms por la cola directa o casi nada por la de copia.
+- **Los costes se suman:** con la gráfica libre y el shader sin optimizar, el total no se apartaba más
+  de un 1,2 % de la suma de las partes. En estas seis, con ruido, hasta un 8,3 %, sin tendencia clara.
+- **A igual trabajo de partida, pesan las texturas imitadas:** añaden 13,5–14,6 ms (19,6 sin
+  optimizar), las ondas 6,0–6,8 y subir 48 MB, 1,9–2,7 por la cola directa y casi nada por la de copia.
 - **Pero no siempre hacen falta:** las ondas emuladas son necesarias para que el resultado sea correcto.
   Imitar texturas solo lo es para igualar bit a bit BC1 a BC5; BC6H y BC7 ya salen exactas.
 - **Por cada milisegundo afectado:** las ondas de esta prueba pasan a 3,6 ms (de 1,2 a 8,8 en otras
-  variantes) y el muestreo imitado a 8 o 9, aunque con coordenadas al azar casi no cambia. El streaming
+  variantes) y el muestreo imitado a unos 6, aunque con coordenadas al azar casi no cambia. El streaming
   depende de los MB, no del fotograma.
 - **Conclusión por ahora:** con streaming por la cola de copia y las texturas del hardware, lo que más
   pesa es H1. Desde disco manda H2 al pasar de 48 MB por fotograma, y si se exige igualdad bit a bit
   en BC1 a BC5, manda H3.
 
 Cada combinación comprueba los tres resultados: las teselas que vio el shader, lo que escribieron las
-ondas y lo que salió del muestreo. Las 12 pasan en cuatro ejecuciones, una con la capa de depuración (0
-errores y 0 avisos). De siete errores a propósito, los siete dan FAIL.
+ondas y lo que salió del muestreo. Las 12 pasan en las seis ejecuciones y en otra con la capa de
+depuración (0 errores y 0 avisos). De siete errores a propósito, los siete dan FAIL.
 
 > [!NOTE]
 > Qué parte de un fotograma real hay de cada cosa no se sabe: es sintético y solo de cómputo. Las ondas
-> son un caso intermedio (divergencia en grupos de 64), el muestreo en el shader no está optimizado y
-> el streaming sale de memoria, no de disco. No se ha ejecutado en WARP.
+> son un caso intermedio (divergencia en grupos de 64) y el streaming sale de memoria, no de disco. No se ha ejecutado en WARP.
 
 ## Qué demuestra un PASS
 
