@@ -94,7 +94,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 |:--|:--|:--|
 | **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
 | **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
-| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both; imitating BC1 and the filter in the shader costs up to x6.5, and turning it into BC7 almost nothing, with 1 step of error in 4-color blocks |
+| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both, but the RTX LOD is up to 0.74 levels away; imitating BC1 and the filter in the shader costs up to x6.5, and turning it into BC7 almost nothing, with 1 step of error in 4-color blocks |
 
 ## What is left
 
@@ -107,7 +107,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** anisotropic filtering and automatic LOD (H3)
+- [ ] **Next:** image conformance, rasterize a scene and compare it
 
 </td>
 <td>
@@ -121,7 +121,6 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <td>
 
 - [ ] Translate from RDNA 2 binaries
-- [ ] Image conformance
 - [ ] H3: DCC and BCPack
 
 </td>
@@ -161,7 +160,7 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
-                       [--frame]
+                       [--frame] [--lod]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
@@ -173,6 +172,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --filter      instead of the tests, compares filtering with the CPU (H3)
   --emulate     instead of the tests, measures the cost of imitating another GPU (H3)
   --frame       instead of the tests, measures H1, H2 and H3 in one frame; about 2 minutes
+  --lod         instead of the tests, compares LOD and anisotropy with the CPU (H3)
 ```
 
 | Code | Meaning |
@@ -196,7 +196,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 61 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 63 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -533,9 +533,40 @@ Out of 17 deliberate errors (14 in the reference and 3 in the shader), all 17 gi
 adapters. Another 17 in the RTX model, such as changing a rounding or a bit, all drop below 100%.
 
 > [!NOTE]
-> Only square power-of-two textures, positive values, one channel and explicit LOD. Anisotropic
-> filtering, automatic LOD, filtered BC textures and how AMD filters were not looked at. The model is
-> empirical, from this RTX.
+> Only square power-of-two textures, positive values, one channel and explicit LOD. BC textures with
+> levels and how AMD filters were not looked at. The model is empirical, from this RTX.
+
+**LOD and anisotropy.** `--lod` uses a texture where each level holds its own number, so what it returns
+is the chosen LOD. With 262,144 random derivatives per row it compares it with the D3D11 specification,
+which allows approximations. Error in levels:
+
+| Maximum anisotropy | RTX: max / mean | RTX against its model: max | RTX: within 4/256 of the model | WARP: max / mean |
+|---|---|---|---|---|
+| 1 (trilinear) | 0.534 / 0.055 | 0.008 | 100% | 0.003 / 0.001 |
+| 2 | 0.659 / 0.100 | 0.068 | 99.99% | 0.003 / 0.001 |
+| 4 | 0.710 / 0.117 | 0.079 | 99.61% | 0.003 / 0.001 |
+| 8 | 0.738 / 0.125 | 0.094 | 99.98% | 0.003 / 0.001 |
+| 16 | 0.744 / 0.120 | 0.094 | 99.97% | 0.003 / 0.001 |
+
+- **The RTX is up to 0.74 levels away; WARP, nothing noticeable.** The RTX estimates length as the longer
+  side plus 11/32 of the shorter one, and also looks at the diagonals (times 11/16).
+- **With anisotropy it also narrows the blend between levels:** the slope is 1.5 with anisotropy 2, 1.75
+  with 4 and 2 with 8 or 16. With 8 or 16, half of the LODs use a single level. This is the behavior of
+  the NVIDIA driver's "trilinear optimization", which can probably be turned off in its panel.
+- **Automatic derivatives:** `Sample` in compute gives exactly the same as `SampleGrad` on both.
+- **The RTX footprint is a box:** samples one texel apart, as many as the width rounded to even, and the
+  two at the ends with the weight that is missing (error of 0.002 at most). WARP always takes the maximum
+  number of samples in a slightly narrower footprint, and differs from the box by up to 0.056.
+
+**What gives PASS:** staying within 1 level of the specification, equal automatic derivatives and weights
+that add up to 1 inside the footprint; the margins are our own. Both pass: 100 identical runs on the GPU
+and 3 on WARP, with 0 debug layer errors and 0 warnings. All 14 deliberate errors (10 in the reference
+and 4 in the shader) give FAIL on both, and another 9 in the RTX model make the match worse.
+
+> [!NOTE]
+> The model is empirical, from this RTX with the current settings of its driver. The footprint was only
+> looked at horizontally and on level 0, and automatic derivatives, in compute and not in pixels. What
+> AMD does is unknown.
 
 **Cost of imitating another GPU.** If AMD's BC1 is needed bit by bit, the RTX hardware is no use.
 `--emulate` measures the ways out: decoding and filtering in the shader, decoding to RGBA8 on load,
@@ -851,6 +882,7 @@ wave64-prefix-test/
 ├── src/emulate.h                 cost of imitating another GPU (--emulate)
 ├── src/transcode.h               from BC1 to BC7 with AMD's weights
 ├── src/frame.h                   all three hypotheses together (--frame)
+├── src/lod.h                     LOD and anisotropy against the CPU (--lod)
 ├── tests/controls.py             sensitivity controls
 └── shaders/
     ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers
@@ -862,6 +894,7 @@ wave64-prefix-test/
     ├── stream_read.hlsl          H2 texture reads
     ├── bc_read.hlsl              H3 BC texture reads
     ├── filter.hlsl               H3 texture filtering
+    ├── lod.hlsl                  H3 LOD and anisotropy
     ├── emulate.hlsl              BC1 and filter in the shader, H3
     └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
                                   path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
