@@ -61,7 +61,8 @@
 | Esos casos en bucles anidados, denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
 | Esos casos en bucles anidados, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,4 / ×1,5 |
 
-✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. WARP es el adaptador por
+✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. La capa de depuración de D3D12
+no da errores ni avisos en la GPU ni en WARP. WARP es el adaptador por
 software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
 de 64 y la segunda de 256. Cuatro de los 594 errores solo se detectan a veces (ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
 ejecutado en la GPU.
@@ -99,13 +100,12 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-Nada más: lo que queda necesita otra GPU, instalar algo o empezar un bloque nuevo.
+Nada más: lo que queda necesita otra GPU, un riesgo o empezar un bloque nuevo.
 
 </td>
 <td>
 
 - [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
-- [ ] **Siguiente:** capa de depuración de D3D12<br><sub>instalar Graphics Tools</sub>
 - [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
 
 </td>
@@ -155,7 +155,7 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
-  --debug       activa la capa de depuración de D3D12 (requiere "Graphics Tools" de Windows)
+  --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
   --bench       mide los tiempos de GPU tras la prueba; no cambia el código de salida
 ```
 
@@ -163,7 +163,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
 |---|---|
 | 0 | Las rutas lógicas (suma, divergencia, bucles anidados, tres niveles con `return`, floats, floats con divergencia, floats en bucles anidados y casos especiales, en grupos de 64 y 256) coinciden con la CPU en los 1 048 576 valores de cada una (PASS) |
 | 1 | Alguna ruta lógica discrepa de la CPU (FAIL) |
-| 2 | Error de configuración: sin dispositivo, sin SM 6.0, shader no encontrado, etc. |
+| 2 | Error de configuración (sin dispositivo, sin SM 6.0, shader no encontrado, etc.) o, con `--debug`, algún error de la capa de depuración |
 
 </details>
 

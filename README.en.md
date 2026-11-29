@@ -65,7 +65,8 @@
 | Those cases in nested loops, denormals flushed | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.7 / ×1.7 |
 | Those cases in nested loops, in `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1.4 / ×1.5 |
 
-✅ counts runs with PASS, on driver 32.0.16.2124. WARP is Microsoft's software adapter.
+✅ counts runs with PASS, on driver 32.0.16.2124. The D3D12 debug layer reports no errors or
+warnings on the GPU or on WARP. WARP is Microsoft's software adapter.
 Under "Errors detected" and "Cost", the first figure is for groups of 64 and the second for
 groups of 256. Four of the 594 errors are only detected sometimes (see "Sensitivity").
 Leaving the loop per individual wave is not counted: it has not been run on the GPU.
@@ -103,13 +104,12 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-Nothing else: what remains needs another GPU, installing something or starting a new block.
+Nothing else: what remains needs another GPU, a risk or starting a new block.
 
 </td>
 <td>
 
 - [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
-- [ ] **Next:** D3D12 debug layer<br><sub>install Graphics Tools</sub>
 - [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
 
 </td>
@@ -159,7 +159,7 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
-  --debug       enables the D3D12 debug layer (needs Windows "Graphics Tools")
+  --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
   --bench       measures GPU times after the test; does not change the exit code
 ```
 
@@ -167,7 +167,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
 |---|---|
 | 0 | The logical paths (sum, divergence, nested loops, three levels with `return`, floats, floats with divergence, floats in nested loops and special cases, in groups of 64 and 256) match the CPU in all 1,048,576 values of each one (PASS) |
 | 1 | Some logical path differs from the CPU (FAIL) |
-| 2 | Setup error: no device, no SM 6.0, shader not found, etc. |
+| 2 | Setup error (no device, no SM 6.0, shader not found, etc.) or, with `--debug`, any error from the debug layer |
 
 </details>
 

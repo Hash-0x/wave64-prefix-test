@@ -15,10 +15,11 @@
 //   0 = las rutas lógicas de 64 hilos (suma, divergencia, bucles anidados, return, floats y casos especiales) coinciden con la CPU (PASS)
 //   1 = alguna ruta lógica de 64 hilos discrepa de la CPU (FAIL)
 //   2 = error de configuración (sin dispositivo, sin SM 6.0, shader no encontrado...)
+//       o, con --debug, algún error de la capa de depuración
 
 #include <windows.h>
 #include <d3d12.h>
-#include <d3d12sdklayers.h>  // ID3D12Debug
+#include <d3d12sdklayers.h>  // ID3D12Debug, ID3D12InfoQueue
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
@@ -1355,6 +1356,29 @@ void PrintVerdict(const char* title, const LogicalReport& r) {
     for (const auto& d : r.details) std::printf("  - %s\n", d.c_str());
 }
 
+// Mensajes de la capa de depuración, sin repetir. Devuelve cuántos son errores.
+size_t PrintDebugMessages(ID3D12Device* device) {
+    ComPtr<ID3D12InfoQueue> queue;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&queue)))) return 0;
+    std::map<std::string, size_t> seen;
+    size_t errors = 0, warnings = 0;
+    const UINT64 stored = queue->GetNumStoredMessages();
+    for (UINT64 i = 0; i < stored; ++i) {
+        SIZE_T size = 0;
+        if (FAILED(queue->GetMessage(i, nullptr, &size))) continue;
+        std::vector<uint8_t> buffer(size);
+        auto* m = reinterpret_cast<D3D12_MESSAGE*>(buffer.data());
+        if (FAILED(queue->GetMessage(i, m, &size)) || m->Severity > D3D12_MESSAGE_SEVERITY_WARNING) continue;
+        (m->Severity == D3D12_MESSAGE_SEVERITY_WARNING ? warnings : errors) += 1;
+        ++seen[m->pDescription];
+    }
+    std::printf("\n=== Capa de depuración ===\n  %zu errores y %zu avisos en %llu mensajes (%llu descartados)\n", errors,
+                warnings, static_cast<unsigned long long>(stored),
+                static_cast<unsigned long long>(queue->GetNumMessagesDiscardedByMessageCountLimit()));
+    for (const auto& e : seen) std::printf("  - (x%zu) %s\n", e.second, e.first.c_str());
+    return errors;
+}
+
 void PrintUsage() {
     std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]\n");
 }
@@ -1387,12 +1411,18 @@ int Run(int argc, char** argv) {
             dbg->EnableDebugLayer();
             std::printf("Capa de depuración D3D12 activada.\n");
         } else {
+            debug = false;
             std::printf("Aviso: no se pudo activar la capa de depuración (¿Graphics Tools instaladas?).\n");
         }
     }
 
     Gpu g;
     CreateDevice(g, adapterIndex);
+    // Si algo lanza una excepción, los mensajes de la capa salen igualmente.
+    struct DebugDump {
+        ID3D12Device* device;
+        ~DebugDump() { if (device) PrintDebugMessages(device); }
+    } debugDump{debug ? g.device.Get() : nullptr};
     const Features f = QueryFeatures(g.device.Get());
 
     std::printf("\n=== Adaptador ===\n");
@@ -1620,7 +1650,9 @@ int Run(int argc, char** argv) {
         RunBench(g, cases);
     }
 
-    const int code = (mismatches == 0) ? kExitPass : kExitLogicalFail;
+    const size_t debugErrors = debug ? PrintDebugMessages(g.device.Get()) : 0;
+    debugDump.device = nullptr;
+    const int code = (mismatches > 0) ? kExitLogicalFail : (debugErrors > 0) ? kExitSetupError : kExitPass;
     std::printf("Código de salida: %d\n", code);
     return code;
 }
