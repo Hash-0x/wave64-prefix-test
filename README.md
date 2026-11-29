@@ -15,6 +15,7 @@
 
 <p align="center">
   <a href="#progreso">Progreso</a> ·
+  <a href="#qué-falta-por-hacer">Qué falta</a> ·
   <a href="#cómo-funciona">Cómo funciona</a> ·
   <a href="#empezar">Empezar</a> ·
   <a href="#coste">Coste</a> ·
@@ -29,9 +30,13 @@
 
 ## Progreso
 
-Estado a 29 de noviembre de 2026, en una RTX 4070 SUPER (driver 32.0.16.2124) y en
-WARP, el adaptador por software de Microsoft. Cada ejecución compara 1 048 576
-valores por prueba; ✅ indica ejecuciones con PASS.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/progress-dark.svg">
+  <img alt="9 de 9 pruebas ejecutadas en PASS y 116 de 116 errores detectados por la GPU. Faltan la suma de enteros en grupos de 256 y los floats en bucles anidados" src="assets/progress-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Ver como tabla, con las repeticiones</b></summary>
 
 | Prueba | Grupos | RTX 4070 SUPER | WARP | Coste frente a la física |
 |:--|:-:|:-:|:-:|:-:|
@@ -41,7 +46,14 @@ valores por prueba; ✅ indica ejecuciones con PASS.
 | Floats: suma, mínimo, máximo, punto fijo | 64 / 256 | ✅ 100/100 | ✅ 3/3 | sin base comparable |
 | Floats con divergencia | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,2 / ×3,4 |
 
-**Conclusiones por ahora**
+✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. WARP es el adaptador por
+software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
+de 64 y la segunda de 256. No cuenta la salida del bucle por onda individual, que no se
+ha ejecutado en la GPU.
+
+</details>
+
+### Conclusiones por ahora
 
 - Con enteros, la emulación es idéntica bit a bit en todo lo probado.
 - Con sumas de floats es determinista y precisa, pero no se puede garantizar que dé
@@ -50,14 +62,51 @@ valores por prueba; ✅ indica ejecuciones con PASS.
 - Son programas sintéticos: apoyan que lo difícil está en las operaciones de onda y
   la sincronización, pero no lo demuestran.
 
-**Pendiente**
+### Dónde está la hipótesis
 
-- [ ] Ejecutarlo en una GPU que admita ondas de 64, para contrastar la referencia.
-- [ ] Probar el `CMakeLists.txt` y la capa de depuración de D3D12.
-- [ ] `return` dentro de bucles y más de dos niveles de bucle.
-- [ ] NaN, infinitos, denormales y `min16float`.
-- [ ] Detectar la salida del bucle por onda individual (comportamiento indefinido).
-- [ ] Automatizar los controles de la sección «Sensibilidad», hoy hechos a mano.
+| Hipótesis | Estado | Qué se sabe |
+|:--|:--|:--|
+| **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
+| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | ⚪ Sin empezar | — |
+| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | ⚪ Sin empezar | — |
+
+## Qué falta por hacer
+
+<table>
+<tr>
+<th width="300">🟢 Se puede hacer ya</th>
+<th width="300">🟡 Necesita algo más</th>
+<th width="300">⚪ Sin empezar</th>
+</tr>
+<tr valign="top">
+<td>
+
+- [ ] **Siguiente:** automatizar los controles de «Sensibilidad»
+- [ ] Suma de enteros en grupos de 256
+- [ ] Floats en bucles anidados
+- [ ] `return` dentro de bucles y tres niveles de bucle
+- [ ] NaN, infinitos, denormales y `min16float`
+- [ ] Base comparable para el coste de los floats
+
+</td>
+<td>
+
+- [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
+- [ ] Probar el `CMakeLists.txt`<br><sub>instalar CMake</sub>
+- [ ] Capa de depuración de D3D12<br><sub>instalar Graphics Tools</sub>
+- [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
+
+</td>
+<td>
+
+- [ ] Traducir desde binarios RDNA 2
+- [ ] Conformidad de imagen
+- [ ] H2: streaming bajo presión
+- [ ] H3: fidelidad de recursos
+
+</td>
+</tr>
+</table>
 
 ## Cómo funciona
 
@@ -369,7 +418,7 @@ comparación nativa OMITIDA si el rango de onda es [32, 32].
 wave64-prefix-test/
 ├── CMakeLists.txt
 ├── build.bat                     compila sin CMake
-├── assets/                       gráficos de este README
+├── assets/                       gráficos de este README (charts.py los genera)
 ├── src/main.cpp                  host D3D12 en C++17
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
