@@ -24,6 +24,7 @@
   <a href="#empezar">Empezar</a> ·
   <a href="#coste">Coste</a> ·
   <a href="#h2-memoria-y-streaming">H2</a> ·
+  <a href="#h3-texturas-bc">H3</a> ·
   <a href="#qué-demuestra-un-pass">Qué demuestra</a> ·
   <a href="#detalles">Detalles</a>
 </p>
@@ -88,7 +89,7 @@ ejecutado en la GPU.
 |:--|:--|:--|
 | **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
 | **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho; desde un NVMe a 60 fps, 48 MB por fotograma llegan a tiempo y 64 MB no |
-| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | ⚪ Sin empezar | — |
+| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | 🟡 En curso | BC6H y BC7 se decodifican exactos; BC1–BC5 se apartan del ideal hasta 7 pasos de 255 en la RTX y 1,65 en WARP |
 
 ## Qué falta por hacer
 
@@ -101,7 +102,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** H3, texturas BC frente a una referencia de CPU
+- [ ] **Siguiente:** H3, filtrado de texturas frente a una referencia de CPU
 
 </td>
 <td>
@@ -154,7 +155,7 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 <summary><b>Opciones y códigos de salida</b></summary>
 
 ```
-wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR]
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
@@ -162,6 +163,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --stream      en lugar de las pruebas, mide la memoria y el streaming (H2); unos 40 s
   --disk DIR    en lugar de las pruebas, mide el streaming desde disco (H2) con un archivo
                 temporal de 2 GB en DIR; menos de 2 minutos en un NVMe
+  --bc          en lugar de las pruebas, compara las texturas BC con la CPU (H3)
 ```
 
 | Código | Significado |
@@ -185,7 +187,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Compilar con CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 53 shaders salen idénticos
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 54 shaders salen idénticos
 byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
@@ -441,6 +443,55 @@ anteriores salen del SSD y no de la memoria.
 > los 10 minutos sin acabar. Sin explicar: en una prueba sin ritmo de 60 fps, la carga física con 64
 > MB de disco subía de 1,35 a 2,3–2,5 ms de GPU, y la emulada apenas cambiaba.
 
+## H3: texturas BC
+
+`--bc` sube texturas comprimidas en bloques, las lee sin filtrar en un shader y compara los bits con
+una referencia de CPU: 262 144 bloques por formato (4 194 304 texeles). BC4 y BC5 cubren todos los
+pares de extremos con todos los índices; BC6H y BC7, todos los modos, incluidos los reservados. Tarda
+unos 3 segundos. El error es en 1/255 (1/127 con signo) frente a la interpolación ideal:
+
+| Formato | RTX: error máx. | RTX: a más de 1 | La RTX es idéntica a | WARP: error máx. | WARP: a más de 1 |
+|---|---|---|---|---|---|
+| BC1 | 5,40 | 16,0 % | fórmula de NVIDIA de rgbcx | 1,65 | 8,0 % |
+| BC2 | 5,40 | 32,6 % | fórmula de NVIDIA de rgbcx | 1,65 | 15,7 % |
+| BC3 | 6,60 | 43,5 % | la misma, con la alfa ajustada aquí | 1,65 | 15,8 % |
+| BC4 UNORM | 6,75 | 21,7 % | modelo ajustado aquí | 0,003 | 0 % |
+| BC4 SNORM | 7,09 | 24,1 % | modelo ajustado aquí | 0,004 | 0 % |
+| BC5 UNORM | 6,75 | 38,6 % | modelo ajustado aquí | 0,003 | 0 % |
+| BC5 SNORM | 7,09 | 42,3 % | modelo ajustado aquí | 0,004 | 0 % |
+| BC6H UF16 y SF16 | **0** | 0 % | referencia exacta | **0** | 0 % |
+| BC7 | **0** | 0 % | referencia exacta | **0** | 0 % |
+
+«Idéntica» es el 100 % de los texeles, bit a bit, con los cuatro canales. Las fórmulas de NVIDIA y AMD
+son las que publica [rgbcx](https://github.com/richgel999/bc7enc_rdo/blob/master/rgbcx.cpp).
+
+- **BC6H y BC7 no son un problema:** la especificación pide exactitud y los dos adaptadores la
+  cumplen, con una referencia escrita aparte.
+- **BC1 a BC5 sí dependen del fabricante:** en bloques al azar, la RTX se aparta hasta 7 pasos del
+  ideal, porque interpola con pesos aproximados. Para b, BC4 y BC5 usan 36, 72, 112, 144, 184 y 220
+  de 256 (el ideal es 36,6; 73,1; 109,7; 146,3; 182,9 y 219,4), o 48, 96, 160 y 208 con seis valores
+  (51,2; 102,4; 153,6 y 204,8). WARP trunca el ideal a 16 bits en BC4 UNORM.
+- **Frente a AMD:** con su fórmula de rgbcx, la RTX da otro valor en el 30,6 % de los texeles
+  de BC1 y el 46,2 % de los de BC2, hasta 4 pasos, y difiere en más de uno en el 10,0 % y el 20,3 %.
+- **Con extremos parecidos casi no se nota:** la diferencia con AMD no pasa de 1 paso si distan como
+  mucho 22 de 31 en rojo y azul, o 18 de 63 en verde.
+- **Un caso ambiguo:** con extremos con signo -127 y -128, el índice 7 vale 1 en la RTX y -1 en WARP,
+  según se saturen antes o después de compararlos. Ese par no cuenta en el veredicto.
+
+**Qué da PASS:** BC6H y BC7 idénticos a la referencia, y BC1 a BC5 a menos de 8 pasos del ideal, un
+margen propio que solo descarta errores gruesos. Los diez formatos pasan en la RTX y en WARP: 100
+ejecuciones iguales en la GPU y 3 en WARP, con 0 errores y 0 avisos de la capa de depuración.
+
+De 6323 errores metidos uno a uno en las tablas (particiones, anclas, pesos, modos, orden de los bits
+de BC6H y modelo de NVIDIA) se detectan 6264. Los 59 restantes no cambian ningún valor: 51 anclas que
+piden un bit fuera del bloque, que aquí vale cero, y 8 pesos de la alfa de BC3 que el redondeo
+absorbe. Otros ocho errores (siete en el programa y uno en el shader) dan FAIL en los dos adaptadores.
+
+> [!NOTE]
+> Los bloques son al azar, no imágenes: exageran la distancia entre extremos. La fórmula de AMD no se
+> ha comprobado en una GPU AMD, ni se sabe cómo interpola la consola BC3, BC4 y BC5. No se han mirado
+> sRGB, el filtrado ni los mips, y el modelo de NVIDIA solo se ha ajustado en esta RTX.
+
 ## Qué demuestra un PASS
 
 Que, en ese adaptador y con ese driver, D3D12 reproduce **bit a bit** la
@@ -652,6 +703,7 @@ wave64-prefix-test/
 ├── src/main.cpp                  host D3D12 en C++17
 ├── src/streaming.h               experimentos de H2 (--stream, --disk)
 ├── src/disk.h                    archivo temporal leído sin la caché de Windows
+├── src/bc.h                      texturas BC frente a la CPU (--bc)
 ├── tests/controls.py             controles de sensibilidad
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
@@ -661,6 +713,7 @@ wave64-prefix-test/
     ├── float_divergence.hlsl     lo mismo dentro de ramas y bucles
     ├── specials.hlsl             NaN, infinitos, denormales y 16 bits
     ├── stream_read.hlsl          lectura de texturas de H2
+    ├── bc_read.hlsl              lectura de texturas BC de H3
     └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
                                   ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)
 ```

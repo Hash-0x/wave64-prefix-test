@@ -106,6 +106,8 @@ add_cs_shader(half_nested_logical256 shaders/specials.hlsl cs_6_2 -enable-16bit-
 add_cs_shader(half_nested_wave shaders/specials.hlsl cs_6_2 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D NESTED=1 -D PHYSICAL=1)
 # Streaming (H2).
 add_cs_shader(stream_read shaders/stream_read.hlsl cs_6_0)
+# Texturas BC (H3).
+add_cs_shader(bc_read shaders/bc_read.hlsl cs_6_0)
 # Ruta 1 (diagnóstico): WavePrefixSum con la onda física por defecto.
 add_cs_shader(prefix_wave_default  shaders/prefix_wave.hlsl      cs_6_0)
 # Ruta 3 (opcional): [WaveSize(64)] nativo, requiere Shader Model 6.6.
