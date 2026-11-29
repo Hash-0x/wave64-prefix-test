@@ -62,6 +62,18 @@ NESTED = [
     ('sin salida interna', [swap('(acc & 7) != j && j + 1 < trips', 'j + 1 < trips')]),
     ('sin conteo posterior', [swap('acc += countbits(b.x) + countbits(b.y);', '')]),
 ]
+DEEP = [c for c in SCAN_INT if c[0] != 'la votación cuenta lanes inactivas'] + [
+    ('sin return', [swap('if ((acc & 31) == 5)', 'if (false)')]),
+    ('el return no sale del bucle externo', [swap('active = false; mid', 'mid')]),
+    ('el return no sale del bucle medio', [swap('mid = false; inner', 'inner')]),
+    ('el recuento final cuenta a quien volvió', [swap('alive = false; active', 'active')]),
+    ('reutiliza la votación anterior al return', [swap('countbits(after.x) + countbits(after.y)', 'countbits(bm.x) + countbits(bm.y)')]),
+    ('el bucle medio ignora la máscara externa', [swap('= active && t2 > 0', '= t2 > 0')]),
+    ('el bucle interno ignora la máscara media', [swap('bool inner    = mid;', 'bool inner    = true;')]),
+    ('sin salida interna', [swap('(acc & 7) != k && k + 1 < t3', 'k + 1 < t3')]),
+    ('sin recuento del bucle medio', [swap('acc += countbits(after.x) + countbits(after.y);', '')]),
+    ('sin recuento final', [swap('if (alive) acc += 10000', 'if (false) acc += 10000')]),
+]
 FLOAT_COMMON = [
     ('inclusiva menos propio', [swap('(lane > 0) ? gsVal[gi - 1] : 0.0;', 'x;')]),
     ('sin el último paso', [swap('offset < LOGICAL_WAVE;', 'offset < 32;')]),
@@ -129,6 +141,7 @@ PREFIX = [
 
 G256 = ['-D', 'GROUP_SIZE=256']
 N = ['-D', 'NESTED=1']
+D = ['-D', 'DEEP=1']
 # .cso, título del veredicto, fuente, opciones de dxc, controles, controles redundantes
 TESTS = [
     ('prefix_logical64', 'Ruta lógica de 64 hilos (groupshared + barreras)', 'prefix_logical64.hlsl', [], PREFIX, []),
@@ -140,6 +153,9 @@ TESTS = [
     ('nested_logical64', 'Bucles anidados en 64 hilos lógicos', 'divergence.hlsl', N, SCAN_INT + NESTED, []),
     ('nested_logical256', 'Bucles anidados en 64 hilos lógicos, grupos de 256', 'divergence.hlsl', N + G256,
      SCAN_INT + SCAN_INT_256 + NESTED, []),
+    ('deep_logical64', 'Tres niveles con return en 64 hilos lógicos', 'divergence.hlsl', D, DEEP, []),
+    ('deep_logical256', 'Tres niveles con return en 64 hilos lógicos, grupos de 256', 'divergence.hlsl', D + G256,
+     DEEP + SCAN_INT_256, []),
     ('float_logical64', 'Floats en 64 hilos lógicos', 'floats.hlsl', [], FLOATS_ALL, []),
     ('float_logical256', 'Floats en 64 hilos lógicos, grupos de 256', 'floats.hlsl', G256, FLOATS_ALL + FLOAT_256, []),
     ('float_divergence_logical64', 'Floats con divergencia en 64 hilos lógicos', 'float_divergence.hlsl', [],

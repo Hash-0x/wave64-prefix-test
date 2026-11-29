@@ -12,7 +12,7 @@
 //   3. Nativa [WaveSize(64)] (opcional): solo si el adaptador la admite.
 //
 // Códigos de salida:
-//   0 = las rutas lógicas de 64 hilos (suma, divergencia, bucles anidados y sus versiones con floats) coinciden con la CPU (PASS)
+//   0 = las rutas lógicas de 64 hilos (suma, divergencia, bucles anidados, return y sus versiones con floats) coinciden con la CPU (PASS)
 //   1 = alguna ruta lógica de 64 hilos discrepa de la CPU (FAIL)
 //   2 = error de configuración (sin dispositivo, sin SM 6.0, shader no encontrado...)
 
@@ -604,11 +604,11 @@ bool TakesBranch(uint32_t group, uint32_t gi, uint32_t v) {
 // Ejecuta en CPU el programa original de divergence.hlsl para una onda de
 // cualquier ancho. `wave` son los índices de sus hilos en orden de lane.
 void SimulateDivergence(const std::vector<uint32_t>& in, const std::vector<uint32_t>& wave,
-                        bool nested, std::vector<uint32_t>& out) {
+                        uint32_t levels, std::vector<uint32_t>& out) {
     auto countActive = [](const std::vector<char>& v) {
         return static_cast<uint32_t>(std::count(v.begin(), v.end(), char{1}));
     };
-    std::vector<char> active(wave.size());
+    std::vector<char> active(wave.size()), alive(wave.size(), 1);
     uint32_t thenSum = 0, elseSum = 0;
     for (size_t j = 0; j < wave.size(); ++j) {
         const uint32_t k = wave[j];
@@ -621,7 +621,39 @@ void SimulateDivergence(const std::vector<uint32_t>& in, const std::vector<uint3
     for (uint32_t i = 0;; ++i) {
         const uint32_t total = countActive(active);
         if (total == 0) break;
-        if (nested) {
+        if (levels == 3) {
+            std::vector<char> mid(wave.size());
+            std::vector<uint32_t> t2(wave.size()), t3(wave.size());
+            for (size_t j = 0; j < wave.size(); ++j) {
+                t2[j]  = (out[wave[j]] + wave[j] % kLogicalWave) & 3;
+                mid[j] = active[j] && t2[j] > 0;
+            }
+            for (uint32_t n = 0; countActive(mid) > 0; ++n) {
+                std::vector<char> inner = mid;
+                for (size_t j = 0; j < wave.size(); ++j) t3[j] = 1 + (out[wave[j]] & 1);
+                for (uint32_t k = 0;; ++k) {
+                    const uint32_t innerTotal = countActive(inner);
+                    if (innerTotal == 0) break;
+                    uint32_t innerPrefix = 0;
+                    for (size_t j = 0; j < wave.size(); ++j) {
+                        if (!inner[j]) continue;
+                        uint32_t& acc = out[wave[j]];
+                        acc += innerPrefix++ + innerTotal;
+                        inner[j] = (acc & 7) != k && k + 1 < t3[j];
+                        if ((acc & 31) == 5) {
+                            acc += 5000;
+                            alive[j] = active[j] = mid[j] = inner[j] = 0;
+                        }
+                    }
+                }
+                const uint32_t midTotal = countActive(mid);
+                for (size_t j = 0; j < wave.size(); ++j) {
+                    if (!mid[j]) continue;
+                    out[wave[j]] += midTotal;
+                    mid[j] = n + 1 < t2[j];
+                }
+            }
+        } else if (levels == 2) {
             std::vector<char> inner(wave.size());
             std::vector<uint32_t> trips(wave.size());
             for (size_t j = 0; j < wave.size(); ++j) {
@@ -644,32 +676,36 @@ void SimulateDivergence(const std::vector<uint32_t>& in, const std::vector<uint3
         for (size_t j = 0; j < wave.size(); ++j) {
             if (!active[j]) continue;
             const uint32_t k = wave[j];
-            out[k] += (nested ? 0 : prefix++) + total;
+            if (levels < 3) out[k] += (levels == 2 ? 0 : prefix++) + total;
             active[j] = (out[k] & 15) != i && i + 1 < in[k];
         }
     }
+    if (levels < 3) return;
+    const uint32_t aliveTotal = countActive(alive);
+    for (size_t j = 0; j < wave.size(); ++j)
+        if (alive[j]) out[wave[j]] += 10000 * aliveTotal;
 }
 
-std::vector<uint32_t> CpuDivergence(const std::vector<uint32_t>& in, bool nested) {
+std::vector<uint32_t> CpuDivergence(const std::vector<uint32_t>& in, uint32_t levels) {
     std::vector<uint32_t> out(in.size());
     std::vector<uint32_t> wave(kLogicalWave);
     for (uint32_t g = 0; g < kNumGroups; ++g) {
         for (uint32_t i = 0; i < kLogicalWave; ++i) wave[i] = g * kLogicalWave + i;
-        SimulateDivergence(in, wave, nested, out);
+        SimulateDivergence(in, wave, levels, out);
     }
     return out;
 }
 
 // La misma simulación, pero sobre las ondas físicas que reportó la GPU.
 std::vector<uint32_t> CpuDivergencePhysical(const std::vector<uint32_t>& in,
-                                            const std::vector<Record>& rec, bool nested) {
+                                            const std::vector<Record>& rec, uint32_t levels) {
     std::map<std::pair<uint32_t, uint32_t>, std::vector<uint32_t>> waves;
     for (uint32_t k = 0; k < kNumElems; ++k) waves[{k / kLogicalWave, rec[k].waveId}].push_back(k);
     std::vector<uint32_t> out(in.size());
     for (auto& entry : waves) {
         std::sort(entry.second.begin(), entry.second.end(),
                   [&rec](uint32_t a, uint32_t b) { return rec[a].lane < rec[b].lane; });
-        SimulateDivergence(in, entry.second, nested, out);
+        SimulateDivergence(in, entry.second, levels, out);
     }
     return out;
 }
@@ -682,7 +718,7 @@ struct DivergenceRun {
 };
 
 DivergenceRun RunDivergence(Gpu& g, const fs::path& shaderDir, const std::string& title,
-                            const std::string& base, bool nested, bool waveOps,
+                            const std::string& base, uint32_t levels, bool waveOps,
                             const std::vector<uint32_t>& in) {
     auto run = [&](const char* suffix, UINT groups) {
         const std::string file = base + suffix;
@@ -691,7 +727,7 @@ DivergenceRun RunDivergence(Gpu& g, const fs::path& shaderDir, const std::string
     };
     DivergenceRun d;
     d.title     = title;
-    d.cpu       = CpuDivergence(in, nested);
+    d.cpu       = CpuDivergence(in, levels);
     d.logical   = run("_logical64.cso", kNumGroups);
     d.report    = AnalyzeLogical(d.logical, d.cpu);
     // Las mismas ondas lógicas, agrupadas de cuatro en cuatro: la referencia no cambia.
@@ -699,7 +735,7 @@ DivergenceRun RunDivergence(Gpu& g, const fs::path& shaderDir, const std::string
     d.report256  = AnalyzeLogical(d.logical256, d.cpu);
     if (waveOps) {
         d.physical    = run("_wave.cso", kNumGroups);
-        d.cpuPhysical = CpuDivergencePhysical(in, d.physical, nested);
+        d.cpuPhysical = CpuDivergencePhysical(in, d.physical, levels);
     }
     return d;
 }
@@ -1159,8 +1195,9 @@ int Run(int argc, char** argv) {
 
     // Operaciones de onda dentro de ramas y bucles.
     const DivergenceRun divs[] = {
-        RunDivergence(g, shaderDir, "Divergencia", "divergence", false, f.waveOps, input),
-        RunDivergence(g, shaderDir, "Bucles anidados", "nested", true, f.waveOps, input),
+        RunDivergence(g, shaderDir, "Divergencia", "divergence", 1, f.waveOps, input),
+        RunDivergence(g, shaderDir, "Bucles anidados", "nested", 2, f.waveOps, input),
+        RunDivergence(g, shaderDir, "Tres niveles con return", "deep", 3, f.waveOps, input),
     };
 
     auto runFile = [&](const char* file, UINT groups) {
@@ -1246,6 +1283,9 @@ int Run(int argc, char** argv) {
         add("anidados lógica64", "nested_logical64.cso");
         add("anidados lógica64 en grupos de 256", "nested_logical256.cso", kNumElems / 256);
         if (havePhysical) add("anidados física", "nested_wave.cso");
+        add("tres niveles con return lógica64", "deep_logical64.cso");
+        add("tres niveles con return lógica64 en grupos de 256", "deep_logical256.cso", kNumElems / 256);
+        if (havePhysical) add("tres niveles con return física", "deep_wave.cso");
         add("floats lógica64", "float_logical64.cso");
         add("floats lógica64 en grupos de 256", "float_logical256.cso", kNumElems / 256);
         add("floats con divergencia lógica64", "float_divergence_logical64.cso");

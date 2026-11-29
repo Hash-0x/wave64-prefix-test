@@ -17,6 +17,11 @@
 // PHYSICAL): sus vueltas dependen de un resultado de onda, tiene su propio break y
 // al salir las lanes del bucle externo vuelven a contarse juntas.
 //
+// Con DEEP hay tres niveles de bucle y un return en el más interno: la lane deja de
+// contar en todas las operaciones de onda posteriores, también tras el if/else.
+// En la versión PHYSICAL, WARP no vuelve a juntar las lanes tras esos bucles y la
+// RTX 4070 SUPER sí; la referencia y la traducción suponen que se juntan.
+//
 // - Sin PHYSICAL: traducción a 64 hilos lógicos. Las ramas se convierten en
 //   predicados para que todos los hilos alcancen todas las barreras, y el bucle
 //   sigue hasta que una votación emulada dice que no queda ninguna lane activa.
@@ -45,7 +50,24 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
         acc = WavePrefixSum(v);
         for (uint i = 0; i < v; ++i)
         {
-#if defined(NESTED)
+#if defined(DEEP)
+            const uint t2 = (acc + gi) & 3;
+            for (uint j = 0; j < t2; ++j)
+            {
+                const uint t3 = 1 + (acc & 1);
+                for (uint k = 0; k < t3; ++k)
+                {
+                    acc += WavePrefixCountBits(true) + WaveActiveCountBits(true);
+                    if ((acc & 31) == 5)
+                    {
+                        gOutput[idx] = uint4(acc + 5000, WaveGetLaneIndex(), WaveGetLaneCount(), waveId);
+                        return;
+                    }
+                    if ((acc & 7) == k) break;
+                }
+                acc += WaveActiveCountBits(true);   // las que siguen en el bucle medio
+            }
+#elif defined(NESTED)
             const uint trips = (acc + gi) & 3;
             for (uint j = 0; j < trips; ++j)
             {
@@ -63,6 +85,9 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
     {
         acc = 1000 + WavePrefixSum(v);
     }
+#if defined(DEEP)
+    acc += 10000 * WaveActiveCountBits(true);       // todas menos las que volvieron
+#endif
     gOutput[idx] = uint4(acc, WaveGetLaneIndex(), WaveGetLaneCount(), waveId);
 }
 
@@ -131,6 +156,9 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
 
     uint acc    = taken ? thenPrefix : 1000 + elsePrefix;
     bool active = taken && v > 0;
+#if defined(DEEP)
+    bool alive  = true;                         // aún no ha hecho return
+#endif
 
     // Termina por votación, en 16 vueltas como mucho (v <= 15). El tope evita que
     // un error de sincronización cuelgue la GPU (TDR) en vez de dar FAIL.
@@ -139,7 +167,43 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
         bool groupActive;
         const uint2 b = EmuBallot(wave, lane, active, groupActive);
         if (!groupActive) break;                // igual para todos los hilos del grupo
-#if defined(NESTED)
+#if defined(DEEP)
+        const uint t2 = (acc + lane) & 3;
+        bool mid      = active && t2 > 0;
+        for (uint j = 0; j < 8; ++j)            // 4 vueltas como mucho (t2 <= 3)
+        {
+            bool groupMid;
+            const uint2 bm = EmuBallot(wave, lane, mid, groupMid);
+            if (!groupMid) break;
+            const uint t3 = 1 + (acc & 1);
+            bool inner    = mid;
+            for (uint k = 0; k < 8; ++k)        // 3 vueltas como mucho (t3 <= 2)
+            {
+                bool groupInner;
+                const uint2 bi = EmuBallot(wave, lane, inner, groupInner);
+                if (!groupInner) break;
+                if (inner)
+                {
+                    acc += EmuCounts(bi, lane);
+                    inner = (acc & 7) != k && k + 1 < t3;
+                    if ((acc & 31) == 5)
+                    {
+                        acc += 5000;
+                        alive = false; active = false; mid = false; inner = false;
+                    }
+                }
+            }
+            // Hay que volver a votar: las que hicieron return ya no cuentan.
+            bool groupAfter;
+            const uint2 after = EmuBallot(wave, lane, mid, groupAfter);
+            if (mid)
+            {
+                acc += countbits(after.x) + countbits(after.y);
+                mid = j + 1 < t2;
+            }
+        }
+        if (active) active = (acc & 15) != i && i + 1 < v;
+#elif defined(NESTED)
         const uint trips = (acc + lane) & 3;
         bool inner       = active && trips > 0;
         for (uint j = 0; j < 64; ++j)           // 4 vueltas como mucho (trips <= 3)
@@ -167,6 +231,11 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
         }
 #endif
     }
+#if defined(DEEP)
+    bool groupAlive;
+    const uint2 last = EmuBallot(wave, lane, alive, groupAlive);
+    if (alive) acc += 10000 * (countbits(last.x) + countbits(last.y));
+#endif
     gOutput[idx] = uint4(acc, lane, LOGICAL_WAVE, LOGICAL_MARKER);
 }
 

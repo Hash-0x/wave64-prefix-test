@@ -67,6 +67,10 @@ add_cs_shader(float_divergence_wave      shaders/float_divergence.hlsl cs_6_0 -D
 add_cs_shader(float_nested_logical64  shaders/float_divergence.hlsl cs_6_0 -D NESTED=1)
 add_cs_shader(float_nested_logical256 shaders/float_divergence.hlsl cs_6_0 -D NESTED=1 -D GROUP_SIZE=256)
 add_cs_shader(float_nested_wave       shaders/float_divergence.hlsl cs_6_0 -D NESTED=1 -D PHYSICAL=1)
+# Tres niveles de bucle con return.
+add_cs_shader(deep_logical64  shaders/divergence.hlsl cs_6_0 -D DEEP=1)
+add_cs_shader(deep_logical256 shaders/divergence.hlsl cs_6_0 -D DEEP=1 -D GROUP_SIZE=256)
+add_cs_shader(deep_wave       shaders/divergence.hlsl cs_6_0 -D DEEP=1 -D PHYSICAL=1)
 # Ruta 1 (diagnóstico): WavePrefixSum con la onda física por defecto.
 add_cs_shader(prefix_wave_default  shaders/prefix_wave.hlsl      cs_6_0)
 # Ruta 3 (opcional): [WaveSize(64)] nativo, requiere Shader Model 6.6.

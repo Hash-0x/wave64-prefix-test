@@ -27,5 +27,8 @@ dxc -T cs_6_0 -E main -HV 2021 -D GROUP_SIZE=256 -D NO_BARRIERS=1 -Fo "%OUT%\sha
 dxc -T cs_6_0 -E main -HV 2021 -D NESTED=1 -Fo "%OUT%\shaders\float_nested_logical64.cso" "%SRC%\shaders\float_divergence.hlsl" || exit /b 1
 dxc -T cs_6_0 -E main -HV 2021 -D NESTED=1 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\float_nested_logical256.cso" "%SRC%\shaders\float_divergence.hlsl" || exit /b 1
 dxc -T cs_6_0 -E main -HV 2021 -D NESTED=1 -D PHYSICAL=1 -Fo "%OUT%\shaders\float_nested_wave.cso" "%SRC%\shaders\float_divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D DEEP=1 -Fo "%OUT%\shaders\deep_logical64.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D DEEP=1 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\deep_logical256.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D DEEP=1 -D PHYSICAL=1 -Fo "%OUT%\shaders\deep_wave.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
 cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\main.cpp" /Fo:"%OUT%\\" /Fe:"%OUT%\wave64_prefix_test.exe" /link d3d12.lib dxgi.lib || exit /b 1
 echo BUILD OK
