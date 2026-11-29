@@ -23,6 +23,7 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="#cost">Cost</a> ·
+  <a href="#h2-memory-and-streaming">H2</a> ·
   <a href="#what-a-pass-proves">What a PASS proves</a> ·
   <a href="#details">Details</a>
 </p>
@@ -90,7 +91,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 | Hypothesis | Status | What is known |
 |:--|:--|:--|
 | **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
-| **H2.** Memory and streaming over PCIe weigh the most | ⚪ Not started | — |
+| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6; with a copy queue, uploading textures does not slow the GPU |
 | **H3.** The problem is resource fidelity (textures, DCC, BCPack) | ⚪ Not started | — |
 
 ## What is left
@@ -104,20 +105,21 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-Nothing else: what remains needs another GPU, a risk or starting a new block.
+- [ ] **Next:** H2 with textures the shader really reads
 
 </td>
 <td>
 
 - [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
 - [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
+- [ ] H2 with VRAM written by the CPU<br><sub>enable Resizable BAR in the BIOS</sub>
 
 </td>
 <td>
 
 - [ ] Translate from RDNA 2 binaries
 - [ ] Image conformance
-- [ ] H2: streaming under pressure
+- [ ] H2: reading from disk
 - [ ] H3: resource fidelity
 
 </td>
@@ -156,11 +158,12 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 <summary><b>Options and exit codes</b></summary>
 
 ```
-wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
   --bench       measures GPU times after the test; does not change the exit code
+  --stream      instead of the tests, measures memory and streaming (H2); half a minute
 ```
 
 | Code | Meaning |
@@ -312,6 +315,50 @@ Median per dispatch of 1,048,576 threads, over 5 runs:
   the comparison is indicative.
 
 </details>
+
+## H2: memory and streaming
+
+`--stream` measures what changes when going from a console's unified memory to VRAM behind
+PCIe. The figures come from three runs on the RTX 4070 SUPER (PCIe 4.0 x16).
+
+**Dynamic data.** The same shader reads 4 MB of new data in each dispatch:
+
+| Where it reads from | us per dispatch (p50) | p99 | vs. VRAM |
+|---|---|---|---|
+| VRAM, already resident | 16.4 | 17.4 | x1 |
+| CPU memory, over PCIe | 321.5–322.6 | 338.9–384.0 | **x19.6** |
+| CPU memory, copied to VRAM first | 189.4–190.5 | 192.5–201.7 | x11.6 |
+| VRAM written by the CPU (`GPU_UPLOAD`) | not measured | — | Resizable BAR is disabled |
+
+**Textures.** Each frame uploads 64 KB tiles to a 64 MB texture while the GPU runs 70
+divergence dispatches. Times in milliseconds:
+
+| MB per frame | Queue | GPU p50, physical load | GPU p50, emulated load | Frame p50 / p99, physical | Frame p50 / p99, emulated |
+|---|---|---|---|---|---|
+| 0 | — | 1.12–1.13 | 4.04–4.05 | 1.1 / 1.3–1.4 | 4.1 / 4.2–4.3 |
+| 4 | direct | 1.30 | 4.22–4.23 | 1.3 / 1.4–1.5 | 4.2 / 4.4–4.5 |
+| 16 | direct | 1.81–1.82 | 4.75 | 1.8 / 2.2 | 4.8 / 5.0–5.1 |
+| 64 | direct | 3.88–3.91 | 6.85–6.87 | 5.4 / 6.3–7.1 | 6.9 / 7.4–8.5 |
+| 4 | copy | 1.13 | 4.05–4.06 | 1.1 / 1.3–1.4 | 4.1 / 4.2–4.3 |
+| 16 | copy | 1.13 | 4.05–4.06 | 1.4–1.6 / 2.1–2.7 | 4.1 / 4.2–4.3 |
+| 64 | copy | 1.13 | 4.04–4.05 | 5.4 / 7.0–7.3 | 5.4 / 6.6–8.3 |
+
+- **The GPU:** on the direct queue each MB costs about 0.04 ms (23 GB/s). On the copy queue,
+  the GPU time of the load does not change, and neither does its p99.
+- **The frame:** with 64 MB the CPU is the limit, taking about 5 ms to write the data. That is
+  where spikes appear: the p99 reaches 1.1–1.5 times the p50, and 1.9 with 16 MB on the copy one.
+- **Compared with H1:** emulating divergence adds 2.9 ms to this frame; uploading 64 MB on the
+  direct queue, 2.8 ms; on the copy queue, nothing on the GPU.
+- **Conclusion so far:** with a copy queue, streaming does not dominate. What would is a literal
+  translation of "the CPU writes and the GPU reads", normal with unified memory.
+
+Each run reads the texture back and checks the tiles (0 wrong in all of them). Three
+deliberate errors give FAIL, but sharing the upload buffer across frames in flight is not
+detected with the copy queue and few MB: the copy finishes before it is overwritten.
+
+> [!NOTE]
+> It is synthetic: the shader does not read those textures, there is no disk or decompression,
+> and the frame is short. It was not run on WARP, where measuring PCIe would make no sense.
 
 ## What a PASS proves
 
@@ -523,6 +570,7 @@ wave64-prefix-test/
 ├── build.bat                     builds without CMake
 ├── assets/                       charts for the READMEs (charts.py generates them)
 ├── src/main.cpp                  D3D12 host in C++17
+├── src/streaming.h               H2 experiment (--stream)
 ├── tests/controls.py             sensitivity controls
 └── shaders/
     ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers

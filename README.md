@@ -23,6 +23,7 @@
   <a href="#cómo-funciona">Cómo funciona</a> ·
   <a href="#empezar">Empezar</a> ·
   <a href="#coste">Coste</a> ·
+  <a href="#h2-memoria-y-streaming">H2</a> ·
   <a href="#qué-demuestra-un-pass">Qué demuestra</a> ·
   <a href="#detalles">Detalles</a>
 </p>
@@ -86,7 +87,7 @@ ejecutado en la GPU.
 | Hipótesis | Estado | Qué se sabe |
 |:--|:--|:--|
 | **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
-| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | ⚪ Sin empezar | — |
+| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6; con cola de copia, subir texturas no frena la GPU |
 | **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | ⚪ Sin empezar | — |
 
 ## Qué falta por hacer
@@ -100,20 +101,21 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-Nada más: lo que queda necesita otra GPU, un riesgo o empezar un bloque nuevo.
+- [ ] **Siguiente:** H2 con texturas que el shader lee de verdad
 
 </td>
 <td>
 
 - [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
 - [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
+- [ ] H2 con VRAM escrita por la CPU<br><sub>activar Resizable BAR en la BIOS</sub>
 
 </td>
 <td>
 
 - [ ] Traducir desde binarios RDNA 2
 - [ ] Conformidad de imagen
-- [ ] H2: streaming bajo presión
+- [ ] H2: lectura desde disco
 - [ ] H3: fidelidad de recursos
 
 </td>
@@ -152,11 +154,12 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 <summary><b>Opciones y códigos de salida</b></summary>
 
 ```
-wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
   --bench       mide los tiempos de GPU tras la prueba; no cambia el código de salida
+  --stream      en lugar de las pruebas, mide la memoria y el streaming (H2); medio minuto
 ```
 
 | Código | Significado |
@@ -308,6 +311,50 @@ Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
   comparación es orientativa.
 
 </details>
+
+## H2: memoria y streaming
+
+`--stream` mide lo que cambia al pasar de la memoria unificada de una consola a una VRAM
+separada por PCIe. Las cifras son de tres ejecuciones en la RTX 4070 SUPER (PCIe 4.0 x16).
+
+**Datos dinámicos.** El mismo shader lee 4 MB nuevos en cada dispatch:
+
+| De dónde los lee | us por dispatch (p50) | p99 | Frente a VRAM |
+|---|---|---|---|
+| VRAM, ya residentes | 16,4 | 17,4 | x1 |
+| Memoria de CPU, por PCIe | 321,5–322,6 | 338,9–384,0 | **x19,6** |
+| Memoria de CPU, copiados antes a VRAM | 189,4–190,5 | 192,5–201,7 | x11,6 |
+| VRAM escrita por la CPU (`GPU_UPLOAD`) | no medido | — | Resizable BAR está desactivado |
+
+**Texturas.** Cada fotograma sube teselas de 64 KB a una textura de 64 MB mientras la GPU
+ejecuta 70 dispatches de divergencia. Tiempos en milisegundos:
+
+| MB por fotograma | Cola | GPU p50, carga física | GPU p50, carga emulada | Fotograma p50 / p99, física | Fotograma p50 / p99, emulada |
+|---|---|---|---|---|---|
+| 0 | — | 1,12–1,13 | 4,04–4,05 | 1,1 / 1,3–1,4 | 4,1 / 4,2–4,3 |
+| 4 | directa | 1,30 | 4,22–4,23 | 1,3 / 1,4–1,5 | 4,2 / 4,4–4,5 |
+| 16 | directa | 1,81–1,82 | 4,75 | 1,8 / 2,2 | 4,8 / 5,0–5,1 |
+| 64 | directa | 3,88–3,91 | 6,85–6,87 | 5,4 / 6,3–7,1 | 6,9 / 7,4–8,5 |
+| 4 | copia | 1,13 | 4,05–4,06 | 1,1 / 1,3–1,4 | 4,1 / 4,2–4,3 |
+| 16 | copia | 1,13 | 4,05–4,06 | 1,4–1,6 / 2,1–2,7 | 4,1 / 4,2–4,3 |
+| 64 | copia | 1,13 | 4,04–4,05 | 5,4 / 7,0–7,3 | 5,4 / 6,6–8,3 |
+
+- **La GPU:** por la cola directa cada MB cuesta unos 0,04 ms (23 GB/s). Por la cola de copia,
+  el tiempo de GPU de la carga no cambia, ni su p99.
+- **El fotograma:** con 64 MB lo limita la CPU, que tarda unos 5 ms en escribir los datos. Ahí
+  aparecen los picos: el p99 llega a 1,1–1,5 veces el p50, y a 1,9 con 16 MB por la de copia.
+- **Frente a H1:** emular la divergencia añade 2,9 ms a este fotograma; subir 64 MB por la cola
+  directa, 2,8 ms; subirlos por la de copia, nada en la GPU.
+- **Conclusión por ahora:** con una cola de copia, el streaming no domina. Lo que sí lo haría es
+  traducir al pie de la letra «la CPU escribe y la GPU lee», normal en memoria unificada.
+
+Cada ejecución relee la textura y comprueba las teselas (0 mal en todas). Tres errores a
+propósito dan FAIL, pero compartir el búfer de subida entre fotogramas en vuelo no se
+detecta con la cola de copia y pocos MB: la copia termina antes de que se sobrescriba.
+
+> [!NOTE]
+> Es sintético: el shader no lee esas texturas, no hay disco ni descompresión, y el fotograma
+> es corto. No se ha ejecutado en WARP, donde no tendría sentido medir PCIe.
 
 ## Qué demuestra un PASS
 
@@ -518,6 +565,7 @@ wave64-prefix-test/
 ├── build.bat                     compila sin CMake
 ├── assets/                       gráficos de los README (charts.py los genera)
 ├── src/main.cpp                  host D3D12 en C++17
+├── src/streaming.h               experimento de H2 (--stream)
 ├── tests/controls.py             controles de sensibilidad
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras

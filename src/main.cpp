@@ -1379,8 +1379,10 @@ size_t PrintDebugMessages(ID3D12Device* device) {
     return errors;
 }
 
+#include "streaming.h"
+
 void PrintUsage() {
-    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]\n");
+    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream]\n");
 }
 
 // ------------------------------------------------------------------- main
@@ -1389,6 +1391,7 @@ int Run(int argc, char** argv) {
     int adapterIndex = -1;
     bool debug = false;
     bool bench = false;
+    bool stream = false;
     fs::path shaderDir;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -1396,6 +1399,7 @@ int Run(int argc, char** argv) {
         else if (a == "--shaders" && i + 1 < argc) shaderDir = argv[++i];
         else if (a == "--debug")                   debug = true;
         else if (a == "--bench")                   bench = true;
+        else if (a == "--stream")                  stream = true;
         else if (a == "--help" || a == "-h") { PrintUsage(); return kExitPass; }
         else { PrintUsage(); return kExitSetupError; }
     }
@@ -1453,6 +1457,12 @@ int Run(int argc, char** argv) {
         return kExitSetupError;
     }
     UploadInput(g, input);
+    if (stream) {
+        const size_t bad = RunStreaming(g, shaderDir, input);
+        const size_t errors = debug ? PrintDebugMessages(g.device.Get()) : 0;
+        debugDump.device = nullptr;
+        return bad > 0 ? kExitLogicalFail : errors > 0 ? kExitSetupError : kExitPass;
+    }
     std::printf("  Shaders:  %s\n", shaderDir.string().c_str());
 
     // Ruta 2 (principal): 64 hilos lógicos con groupshared y barreras.
