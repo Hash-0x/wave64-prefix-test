@@ -36,7 +36,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/progress-dark.svg">
-  <img alt="20 de 20 pruebas ejecutadas en PASS y 276 de 276 errores detectados por la GPU. Faltan los casos especiales con divergencia" src="assets/progress-light.svg" width="880">
+  <img alt="26 de 26 pruebas ejecutadas en PASS y 420 de 420 errores detectados por la GPU. Falta contrastar con ondas de 64 reales" src="assets/progress-light.svg" width="880">
 </picture>
 
 <details>
@@ -52,13 +52,15 @@
 | Floats con divergencia | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,2 / ×3,4 |
 | Floats en bucles anidados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×2,8 / ×3,9 |
 | NaN, infinitos y ±0, con denormales conservados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,3 / ×1,2 |
-| Lo mismo, con denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | sin medir |
-| Lo mismo, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | sin medir |
+| Lo mismo, con denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,3 / ×1,2 |
+| Lo mismo, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,2 / ×1,2 |
+| Esos casos con divergencia, denormales conservados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,6 |
+| Esos casos con divergencia, denormales a cero | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,7 / ×1,7 |
+| Esos casos con divergencia, en `float16_t` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×1,5 / ×1,4 |
 
 ✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. WARP es el adaptador por
 software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
-de 64 y la segunda de 256. Uno de los 276 errores solo se detecta el 90 % de las veces
-(ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
+de 64 y la segunda de 256. Cuatro de los 420 errores solo se detectan a veces (ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
 ejecutado en la GPU.
 
 </details>
@@ -94,9 +96,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** NaN, infinitos y denormales dentro de ramas y bucles
-- [ ] Coste con denormales a cero y en `float16_t`
-- [ ] Por qué `WaveActiveMin` no siempre ignora los NaN en `float16_t`
+- [ ] **Siguiente:** por qué `WaveActiveMin` no siempre ignora los NaN en `float16_t`
 
 </td>
 <td>
@@ -207,7 +207,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/cost-dark.svg">
-  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Tres niveles con return: 4,6 y 8,7. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9. Casos especiales: 1,3 y 1,2" src="assets/cost-light.svg" width="880">
+  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Tres niveles con return: 4,6 y 8,7. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9. Casos especiales: 1,3 y 1,2. Especiales con divergencia: 1,7 y 1,6" src="assets/cost-light.svg" width="880">
 </picture>
 
 > [!NOTE]
@@ -303,6 +303,11 @@ Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
 | Casos especiales, grupos de 64 | 19,4–19,5 | x1,27 |
 | Casos especiales, grupos de 256 | 18,8–18,9 | x1,23 |
 | Casos especiales, física (ondas de 32) | 15,2–15,4 | x1 |
+| Denormales a cero, 64 / 256 / física | 19,4 / 18,8 / 15,4 | x1,26 / x1,23 |
+| `float16_t`, 64 / 256 / física | 19,3 / 18,6 / 15,8 | x1,22 / x1,18 |
+| Con divergencia, denormales conservados, 64 / 256 / física | 109,7 / 108,3 / 65,8 | x1,67 / x1,65 |
+| Con divergencia, denormales a cero, 64 / 256 / física | 115,9 / 114,7 / 68,7 | x1,69 / x1,67 |
+| Con divergencia, `float16_t`, 64 / 256 / física | 111,4 / 109,1 / 76,1 | x1,46 / x1,43 |
 
 - La física de divergencia calcula otro resultado y no escribe el mínimo: la
   comparación es orientativa.
@@ -355,14 +360,20 @@ La de casos especiales cubre NaN, infinitos, ceros con signo y denormales, tambi
 | NaN en `WaveActiveMin`/`Max`, `float16_t` | los ignora el 96–97 % | los ignora (100 %) | los ignora |
 | Denormales a cero: ¿también en mínimo y máximo? | sí (100 %) | sí | sí |
 | Signo del mínimo entre +0 y −0, `float` | −0 (100 %) | según el orden (56 %) | −0 |
+| Todas las lanes activas son NaN y la onda está incompleta | ±FLT_MAX | ±infinito | NaN |
 | Precisión real de `min16float` | 16 bits (365 804 de 365 804) | 16 bits (igual) | no aplica |
 
 Una primera versión no ponía a cero los denormales en el mínimo y daba PASS, porque la
 referencia tenía el mismo error; lo reveló la comparación con la onda física.
 
+Con divergencia se añade que los NaN e infinitos de las lanes inactivas no se cuelen, y que
+una comparación con NaN no saque a la lane del bucle. La fila de ±FLT_MAX e infinito se
+midió ahí: con la onda completa ambos dan NaN, pero si falta alguna lane aflora el valor
+neutro interno, que es distinto en cada adaptador. No hay una semántica común que imitar.
+
 > [!WARNING]
-> **Qué no cubre.** No cubre más de tres niveles de bucle, casos especiales dentro de flujo
-> divergente ni la equivalencia con una consola real. Se supone que la onda lógica es
+> **Qué no cubre.** No cubre más de tres niveles de bucle, casos especiales en bucles anidados
+> ni la equivalencia con una consola real. Se supone que la onda lógica es
 > `SV_GroupIndex / 64` y la lane `SV_GroupIndex % 64`; HLSL no garantiza que el
 > hardware original reparta así los hilos.
 
@@ -384,7 +395,7 @@ referencia tenía el mismo error; lo reveló la comparación con la onda física
 | Divergencia física | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | El programa original con la onda del driver. Valida la referencia de CPU contra hardware. | No (diagnóstico) |
 | Floats | `float_logical64.cso` y `float_logical256.cso` (cs_6_0) | Suma exclusiva, mínimo y máximo de floats, y la suma en punto fijo. `float_wave.cso` es `WavePrefixSum` física. | **Sí** |
 | Floats con divergencia | `float_divergence_logical64.cso` y `float_divergence_logical256.cso` | Sumas y mínimos de floats dentro de ramas y de un bucle cuya salida depende de los últimos bits. `float_divergence_wave.cso` es la versión física. | **Sí** |
-| Casos especiales | `special_preserve_*`, `special_ftz_*` y `half_*` (cs_6_2) | NaN, infinitos, ±0 y denormales, con `-denorm preserve`, `-denorm ftz` y `float16_t`. Las versiones `_wave` son las físicas; `min16_logical64.cso` mide la precisión de `min16float`. | **Sí** |
+| Casos especiales | `special_preserve_*`, `special_ftz_*` y `half_*` (cs_6_2); con divergencia, `*_div_*` (`-D DIVERGENT=1`) | NaN, infinitos, ±0 y denormales, con `-denorm preserve`, `-denorm ftz` y `float16_t`. Las versiones `_wave` son las físicas; `min16_logical64.cso` mide la precisión de `min16float`. | **Sí** |
 | Floats en bucles anidados | `float_nested_logical64.cso` y `float_nested_logical256.cso` (`-D NESTED=1`) | Un bucle de floats dentro de otro; las vueltas y la salida del interno dependen de los bits del resultado. `float_nested_wave.cso` es la versión física. | **Sí** |
 
 Datos de entrada (16 384 grupos de 64; la tabla de salida muestra los dos primeros):
@@ -401,8 +412,8 @@ física y recalcula la suma en ese orden.
 <details>
 <summary><b>Sensibilidad: ¿detecta barreras que faltan?</b></summary>
 
-`tests/controls.py` rompe los shaders de 276 formas y comprueba que la prueba da FAIL.
-Tarda unos 15 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
+`tests/controls.py` rompe los shaders de 420 formas y comprueba que la prueba da FAIL.
+Tarda unos 20 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
 
 ```powershell
 python tests/controls.py                                 # todos
@@ -411,12 +422,13 @@ python tests/controls.py --only "float_" --adapter 1     # un subconjunto, en WA
 ```
 
 Devuelve 0 si no hay ningún control sin detectar, 1 si lo hay o falla un shader original,
-y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 74 de los 276.
+y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 104 de los 420.
 
-**Resultado en la RTX 4070 SUPER:** los 276 se detectan. 275 fallaron en todas las
-ejecuciones; quitar «any: tras limpiar» en `float_divergence_logical256` es una carrera
-que aparece el 90 % de las veces (90 de 100; en tandas de 10, entre 7 y 10). Con `--reps 1` puede salir como MAL una de
-cada diez veces.
+**Resultado en la RTX 4070 SUPER:** los 420 se detectan. 416 fallaron en todas las
+ejecuciones. Los otros cuatro son la misma carrera, quitar «any: tras limpiar» en floats
+con grupos de 256, y aparecen a veces: 90 de 100 en `float_divergence_logical256`, 72 de
+100 en `half_div_logical256`, y 8 y 5 de 10 en `special_preserve_div_logical256` y
+`special_ftz_div_logical256`. Con `--reps 1` pueden salir como MAL.
 
 El resto de la sección resume las medidas hechas a mano antes de automatizarlas.
 

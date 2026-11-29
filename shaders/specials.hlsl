@@ -11,6 +11,18 @@
 // HLSL no dice si WaveActiveMin/Max cuentan los NaN. La traducción los ignora, como
 // min() y max(), y solo devuelve NaN si todas las lanes lo son.
 //
+// Con DIVERGENT, las operaciones van dentro de un if/else y un bucle:
+//
+//   if (TakesBranch(...)) {
+//       acc = WavePrefixSum(x);  lo = WaveActiveMin(x);  hi = WaveActiveMax(x);
+//       for (uint i = 0; i < trips; ++i) {
+//           acc += WavePrefixSum(x);
+//           if (acc < WaveActiveMin(x) || acc > hi) break;   // con un NaN, no sale
+//       }
+//   } else {
+//       acc = WavePrefixSum(x);  lo = WaveActiveMin(x);  hi = WaveActiveMax(x);
+//   }
+//
 // Salida sin PHYSICAL: x = suma exclusiva, y = mínimo, z = máximo (bits),
 //                      w = lane lógica | 0xC0DE0000. Con MINPREC, x es un float de 32 bits.
 // Con PHYSICAL:        w = lane | ancho << 8 | id de onda << 16.
@@ -85,11 +97,134 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
     const uint idx    = groupId.x * LOGICAL_WAVE + gi;
     const real x      = FromBits(MakeSpecial(idx));
     const uint waveId = WaveReadLaneFirst(gi);
+#if defined(DIVERGENT)
+    const uint trips = Hash(idx + 0x9E3779B9u) & 7;
+    precise real sum;
+    precise real lo;
+    precise real hi;
+    if (TakesBranch(idx / LOGICAL_WAVE / 8, gi, trips))
+    {
+        sum = WavePrefixSum(x);
+        lo  = WaveActiveMin(x);
+        hi  = WaveActiveMax(x);
+        for (uint i = 0; i < trips; ++i)
+        {
+            sum += WavePrefixSum(x);
+            if (sum < WaveActiveMin(x) || sum > hi) break;
+        }
+    }
+    else
+    {
+        sum = WavePrefixSum(x);
+        lo  = WaveActiveMin(x);
+        hi  = WaveActiveMax(x);
+    }
+#else
     precise const real sum = WavePrefixSum(x);
     precise const real lo  = WaveActiveMin(x);
     precise const real hi  = WaveActiveMax(x);
+#endif
     gOutput[idx] = uint4(SumBits(sum), SumBits(lo), SumBits(hi),
                          WaveGetLaneIndex() | (WaveGetLaneCount() << 8) | (waveId << 16));
+}
+
+#elif defined(DIVERGENT)
+
+groupshared uint gsVal[GROUP_SIZE];
+groupshared real gsScan[GROUP_SIZE];
+groupshared uint gsMin[NUM_WAVES];
+groupshared uint gsMax[NUM_WAVES];
+groupshared uint gsAny;  // de todo el grupo: solo así la salida del bucle es uniforme
+
+// Las lanes inactivas aportan +0 (bits = 0).
+real EmuPrefixSum(uint gi, uint lane, uint bits)
+{
+    gsVal[gi] = bits;
+    GroupMemoryBarrierWithGroupSync();          // scan: inicial
+    gsScan[gi] = (lane > 0) ? FromBits(gsVal[gi - 1]) : (real)0.0;
+    GroupMemoryBarrierWithGroupSync();          // scan: semilla
+
+    [unroll]
+    for (uint offset = 1; offset < LOGICAL_WAVE; offset <<= 1)
+    {
+        const bool add = lane >= offset;
+        const uint src = add ? (gi - offset) : 0;
+        precise const real sum = add ? (real)(gsScan[gi] + gsScan[src]) : gsScan[gi];
+
+        GroupMemoryBarrierWithGroupSync();      // scan: tras leer
+        gsScan[gi] = sum;
+        GroupMemoryBarrierWithGroupSync();      // scan: tras escribir
+    }
+    return gsScan[gi];
+}
+
+// x = mínimo, y = máximo (bits) de las lanes activas que no son NaN.
+uint2 EmuMinMax(uint wave, uint lane, uint bits, bool active)
+{
+    uint vote = bits;
+#if defined(FTZ)
+    if ((bits & INF_BITS) == 0) vote = bits & SIGN_BIT;
+#endif
+    const uint key = (vote & SIGN_BIT) ? (~vote & ALL_BITS) : (vote | SIGN_BIT);
+
+    if (lane == 0) { gsMin[wave] = ALL_BITS; gsMax[wave] = 0; }
+    GroupMemoryBarrierWithGroupSync();          // min: tras limpiar
+    if (active && (bits & ~SIGN_BIT) <= INF_BITS)
+    {
+        InterlockedMin(gsMin[wave], key);
+        InterlockedMax(gsMax[wave], key);
+    }
+    GroupMemoryBarrierWithGroupSync();          // min: tras votar
+    const uint kmin = gsMin[wave];
+    const uint kmax = gsMax[wave];
+    GroupMemoryBarrierWithGroupSync();          // min: tras leer
+    return uint2((kmin & SIGN_BIT) ? (kmin & ~SIGN_BIT) : (~kmin & ALL_BITS),
+                 (kmax & SIGN_BIT) ? (kmax & ~SIGN_BIT) : (~kmax & ALL_BITS));
+}
+
+bool EmuAnyActive(uint gi, bool active)
+{
+    if (gi == 0) gsAny = 0;
+    GroupMemoryBarrierWithGroupSync();          // any: tras limpiar
+    if (active) InterlockedOr(gsAny, 1);
+    GroupMemoryBarrierWithGroupSync();          // any: tras votar
+    return gsAny != 0;                          // sin tercera barrera: EmuPrefixSum las trae
+}
+
+[numthreads(GROUP_SIZE, 1, 1)]
+void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
+{
+    const uint idx   = groupId.x * GROUP_SIZE + gi;
+    const uint wave  = WaveOf(gi);
+    const uint lane  = LaneOf(gi);
+    const uint bits  = MakeSpecial(idx);
+    const uint trips = Hash(idx + 0x9E3779B9u) & 7;
+    const bool taken = TakesBranch(idx / LOGICAL_WAVE / 8, lane, trips);
+
+    const real  thenSum = EmuPrefixSum(gi, lane, taken ? bits : 0);
+    const real  elseSum = EmuPrefixSum(gi, lane, taken ? 0 : bits);
+    const uint2 thenMM  = EmuMinMax(wave, lane, bits, taken);
+    const uint2 elseMM  = EmuMinMax(wave, lane, bits, !taken);
+
+    precise real acc = taken ? thenSum : elseSum;
+    const uint2  mm  = taken ? thenMM : elseMM;
+    const real   hi  = FromBits(mm.y);
+    bool active      = taken && trips > 0;
+
+    // 8 vueltas como mucho (trips <= 7). El tope evita un TDR si falla la votación.
+    for (uint i = 0; i < 64; ++i)
+    {
+        if (!EmuAnyActive(gi, active)) break;   // igual para todos los hilos del grupo
+        const real sum = EmuPrefixSum(gi, lane, active ? bits : 0);
+        const real lo  = FromBits(EmuMinMax(wave, lane, bits, active).x);
+        if (active)
+        {
+            acc += sum;
+            // No es lo mismo que acc >= lo && acc <= hi: con un NaN hay que seguir.
+            active = !(acc < lo || acc > hi) && i + 1 < trips;
+        }
+    }
+    gOutput[idx] = uint4(SumBits(acc), mm.x, mm.y, lane | 0xC0DE0000u);
 }
 
 #else

@@ -40,5 +40,14 @@ dxc -T cs_6_2 -E main -HV 2021 -enable-16bit-types -D HALF=1 -Fo "%OUT%\shaders\
 dxc -T cs_6_2 -E main -HV 2021 -enable-16bit-types -D HALF=1 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\half_logical256.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
 dxc -T cs_6_2 -E main -HV 2021 -enable-16bit-types -D HALF=1 -D PHYSICAL=1 -Fo "%OUT%\shaders\half_wave.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
 dxc -T cs_6_0 -E main -HV 2021 -D HALF=1 -D MINPREC=1 -Fo "%OUT%\shaders\min16_logical64.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -denorm preserve -D DIVERGENT=1 -Fo "%OUT%\shaders\special_preserve_div_logical64.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -denorm preserve -D DIVERGENT=1 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\special_preserve_div_logical256.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -denorm preserve -D DIVERGENT=1 -D PHYSICAL=1 -Fo "%OUT%\shaders\special_preserve_div_wave.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -denorm ftz -D FTZ=1 -D DIVERGENT=1 -Fo "%OUT%\shaders\special_ftz_div_logical64.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -denorm ftz -D FTZ=1 -D DIVERGENT=1 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\special_ftz_div_logical256.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -denorm ftz -D FTZ=1 -D DIVERGENT=1 -D PHYSICAL=1 -Fo "%OUT%\shaders\special_ftz_div_wave.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -Fo "%OUT%\shaders\half_div_logical64.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\half_div_logical256.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
+dxc -T cs_6_2 -E main -HV 2021 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D PHYSICAL=1 -Fo "%OUT%\shaders\half_div_wave.cso" "%SRC%\shaders\specials.hlsl" || exit /b 1
 cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\main.cpp" /Fo:"%OUT%\\" /Fe:"%OUT%\wave64_prefix_test.exe" /link d3d12.lib dxgi.lib || exit /b 1
 echo BUILD OK

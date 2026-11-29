@@ -163,6 +163,35 @@ HALF = SPECIALS + [
         swap('SumBits(gsScan[gi])', 'SumBits((real)gsScan[gi])')]),
 ]
 
+SPECIAL_DIV = [
+    ('scan: sin barrera inicial', [drop('scan: inicial')]),
+    ('scan: sin barrera semilla', [drop('scan: semilla')]),
+    ('scan: sin barrera tras leer', [drop('scan: tras leer')]),
+    ('scan: sin barrera tras escribir', [drop('scan: tras escribir')]),
+    ('min: sin barrera tras limpiar', [drop('min: tras limpiar')]),
+    ('min: sin barrera tras votar', [drop('min: tras votar')]),
+    ('min: sin barrera tras leer', [drop('min: tras leer')]),
+    ('any: sin barrera tras limpiar', [drop('any: tras limpiar')]),
+    ('any: sin barrera tras votar', [drop('any: tras votar')]),
+    ('suma de la rama sin predicado', [swap('taken ? bits : 0', 'bits'), swap('taken ? 0 : bits', 'bits')]),
+    ('suma del bucle sin predicado', [swap('active ? bits : 0', 'bits')]),
+    ('mínimo y máximo sin predicado', [swap('if (active && (bits', 'if ((bits')]),
+    ('los NaN votan en mínimo y máximo', [swap('if (active && (bits & ~SIGN_BIT) <= INF_BITS)', 'if (active)')]),
+    ('sale del bucle con un NaN', [swap('!(acc < lo || acc > hi)', '(acc >= lo && acc <= hi)')]),
+    ('sin salida temprana', [swap('!(acc < lo || acc > hi) && ', '')]),
+    ('sin salida por mínimo', [swap('!(acc < lo || acc > hi)', '!(acc > hi)')]),
+    ('sin salida por máximo', [swap('!(acc < lo || acc > hi)', '!(acc < lo)')]),
+    ('mínimo del bucle sin actualizar', [swap('FromBits(EmuMinMax(wave, lane, bits, active).x)',
+                                               'FromBits(EmuMinMax(wave, lane, bits, taken).x)')]),
+    ('inclusiva menos propio', [swap('(lane > 0) ? FromBits(gsVal[gi - 1]) : (real)0.0', 'FromBits(bits)'),
+                                swap('return gsScan[gi];', 'return (real)(gsScan[gi] - FromBits(bits));')]),
+    ('sin el último paso', [swap('offset < LOGICAL_WAVE;', 'offset < 32;')]),
+    ('orden de floats sin signo', [swap('(vote & SIGN_BIT) ? (~vote & ALL_BITS) : (vote | SIGN_BIT)', 'vote')]),
+]
+SPECIAL_DIV_256 = SPECIALS_256 + [
+    ('votación solo con la onda 0', [swap('if (active) InterlockedOr', 'if (active && gi < 64) InterlockedOr')])]
+DENORM = {'special_preserve': PRESERVE[-1:], 'special_ftz': FTZ[-2:], 'half': []}
+
 # No se incluye salir del bucle por onda individual: deja hilos sin llegar a las
 # barreras y puede colgar la GPU.
 PREFIX = [
@@ -213,6 +242,13 @@ TESTS = [
      T62 + ['-enable-16bit-types', '-D', 'HALF=1'], HALF, []),
     ('half_logical256', 'Casos especiales, float16_t en 64 hilos lógicos, grupos de 256', 'specials.hlsl',
      T62 + ['-enable-16bit-types', '-D', 'HALF=1'] + G256, HALF + SPECIALS_256, []),
+] + [
+    (f'{base}_div_logical{size}', f'Especiales con divergencia, {title} en 64 hilos lógicos' + suffix, 'specials.hlsl',
+     T62 + flags + ['-D', 'DIVERGENT=1'] + extra, SPECIAL_DIV + DENORM[base] + more, [])
+    for base, title, flags in (('special_preserve', 'denormales conservados', ['-denorm', 'preserve']),
+                               ('special_ftz', 'denormales a cero', ['-denorm', 'ftz', '-D', 'FTZ=1']),
+                               ('half', 'float16_t', ['-enable-16bit-types', '-D', 'HALF=1']))
+    for size, suffix, extra, more in ((64, '', [], []), (256, ', grupos de 256', G256, SPECIAL_DIV_256))
 ]
 
 
