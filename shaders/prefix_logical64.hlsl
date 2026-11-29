@@ -16,14 +16,15 @@
 //
 // Salida por hilo (uint4):
 //   x = suma exclusiva lógica
-//   y = SV_GroupIndex
+//   y = lane lógica (SV_GroupIndex módulo 64)
 //   z = 64 (ancho lógico)
 //   w = 0xC0DE (marcador de "hilo escrito")
 
 StructuredBuffer<uint>    gInput  : register(t0);
 RWStructuredBuffer<uint4> gOutput : register(u0);
 
-#define LOGICAL_WAVE   64
+#include "common.hlsli"
+
 #define LOGICAL_MARKER 0xC0DEu
 
 // NO_BARRIERS: resultado incorrecto a propósito. Línea base de --bench y control negativo.
@@ -33,13 +34,14 @@ RWStructuredBuffer<uint4> gOutput : register(u0);
 #define SYNC() GroupMemoryBarrierWithGroupSync()
 #endif
 
-groupshared uint gsScan[LOGICAL_WAVE];
+groupshared uint gsScan[GROUP_SIZE];
 
-[numthreads(LOGICAL_WAVE, 1, 1)]
+[numthreads(GROUP_SIZE, 1, 1)]
 void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
 {
-    const uint idx = groupId.x * LOGICAL_WAVE + gi;
-    const uint v   = gInput[idx];
+    const uint idx  = groupId.x * GROUP_SIZE + gi;
+    const uint lane = LaneOf(gi);
+    const uint v    = gInput[idx];
 
     gsScan[gi] = v;
     SYNC();          // todos los valores iniciales escritos
@@ -47,11 +49,11 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
     [unroll]
     for (uint offset = 1; offset < LOGICAL_WAVE; offset <<= 1)
     {
-        // Lectura siempre dentro de rango: si gi < offset se lee gsScan[0]
+        // Lectura siempre dentro de rango: si lane < offset se lee gsScan[0]
         // y el valor se descarta.
         const uint self  = gsScan[gi];
-        const uint other = gsScan[(gi >= offset) ? (gi - offset) : 0];
-        const uint sum   = (gi >= offset) ? (self + other) : self;
+        const uint other = gsScan[(lane >= offset) ? (gi - offset) : 0];
+        const uint sum   = (lane >= offset) ? (self + other) : self;
 
         SYNC();      // todos han leído este paso
         gsScan[gi] = sum;
@@ -59,5 +61,5 @@ void main(uint3 groupId : SV_GroupID, uint gi : SV_GroupIndex)
     }
 
     const uint exclusive = gsScan[gi] - v;
-    gOutput[idx] = uint4(exclusive, gi, LOGICAL_WAVE, LOGICAL_MARKER);
+    gOutput[idx] = uint4(exclusive, lane, LOGICAL_WAVE, LOGICAL_MARKER);
 }

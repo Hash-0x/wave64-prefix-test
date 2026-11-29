@@ -32,7 +32,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/progress-dark.svg">
-  <img alt="9 de 9 pruebas ejecutadas en PASS y 116 de 116 errores detectados por la GPU. Faltan la suma de enteros en grupos de 256 y los floats en bucles anidados" src="assets/progress-light.svg" width="880">
+  <img alt="10 de 10 pruebas ejecutadas en PASS y 122 de 122 errores detectados por la GPU. Faltan los floats en bucles anidados" src="assets/progress-light.svg" width="880">
 </picture>
 
 <details>
@@ -40,7 +40,7 @@
 
 | Prueba | Grupos | RTX 4070 SUPER | WARP | Coste frente a la física |
 |:--|:-:|:-:|:-:|:-:|
-| Suma exclusiva, enteros | 64 | ✅ 100/100 | ✅ 3/3 | las barreras, ×1,5 |
+| Suma exclusiva, enteros | 64 / 256 | ✅ 100/100 | ✅ 3/3 | las barreras, ×1,5 / ×1,8 |
 | Divergencia (`if`/`else` y bucle) | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,6 / ×4,7 |
 | Bucles anidados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,8 / ×6,4 |
 | Floats: suma, mínimo, máximo, punto fijo | 64 / 256 | ✅ 100/100 | ✅ 3/3 | sin base comparable |
@@ -48,7 +48,7 @@
 
 ✅ indica ejecuciones con PASS, con el driver 32.0.16.2124. WARP es el adaptador por
 software de Microsoft. En «Errores detectados» y «Coste», la primera cifra es de grupos
-de 64 y la segunda de 256. Uno de los 116 errores solo se detecta el 90 % de las veces
+de 64 y la segunda de 256. Uno de los 122 errores solo se detecta el 90 % de las veces
 (ver «Sensibilidad»). No cuenta la salida del bucle por onda individual, que no se ha
 ejecutado en la GPU.
 
@@ -82,8 +82,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** suma de enteros en grupos de 256
-- [ ] Floats en bucles anidados
+- [ ] **Siguiente:** floats en bucles anidados
 - [ ] `return` dentro de bucles y tres niveles de bucle
 - [ ] NaN, infinitos, denormales y `min16float`
 - [ ] Base comparable para el coste de los floats
@@ -220,8 +219,11 @@ dispatch en 5 ejecuciones:
 | Lógica de 64 con barreras | 17,0–19,7 |
 | Lógica de 64 sin barreras (resultado incorrecto) | 11,4–12,8 |
 | Física (`WavePrefixSum`) | 25,8–28,9 |
+| Lógica de 64 en grupos de 256, con barreras | 21,5–21,6 |
+| Lógica de 64 en grupos de 256, sin barreras (resultado incorrecto) | 12,2 |
 
 Con barreras, el dispatch tarda unas **1,5 veces** lo que sin ellas (x1,49–x1,54, entre +5,6 y +6,9 us).
+En grupos de 256 la proporción sube a **x1,77** (+9,3 us).
 
 - La base es la misma ruta sin barreras, no la física: `WavePrefixSum` sale más
   lenta que la ruta lógica en esta GPU, y restarla daría un coste negativo.
@@ -321,6 +323,7 @@ SUPER a su propia referencia secuencial en 249 371 (48 %; WARP, 100 %).
 |---|---|---|---|
 | 1. Física | `prefix_wave_default.cso` (cs_6_0) | `WavePrefixSum` con la onda que elija el driver. Registra `WaveGetLaneCount`, `WaveGetLaneIndex` y un id de onda para ver dónde reinicia la suma. | No (diagnóstico) |
 | 2. Lógica de 64 | `prefix_logical64.cso` (cs_6_0) | Escaneo sobre `SV_GroupIndex` con `groupshared` y barreras en flujo uniforme. No usa intrinsics de onda. | **Sí**: PASS/FAIL y código de salida |
+| 2b. Lógica de 64, grupos de 256 | `prefix_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | La misma suma con 4 ondas lógicas por grupo. | **Sí** |
 | 3. Nativa | `prefix_wave_native64.cso` (cs_6_6) | `[WaveSize(64)]`, solo si el adaptador declara 64 en `[WaveLaneCountMin, WaveLaneCountMax]` y SM 6.6. | No (se informa aparte) |
 | Divergencia | `divergence_logical64.cso` (cs_6_0) | Suma y ballot de 64 lanes dentro de un `if`/`else` y un bucle divergentes, traducidos con predicados. | **Sí** |
 | Divergencia 256 | `divergence_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | Lo mismo con 4 ondas lógicas por grupo, cada una con otro patrón de lanes y otro número de iteraciones. | **Sí** |
@@ -343,7 +346,7 @@ física y recalcula la suma en ese orden.
 <details>
 <summary><b>Sensibilidad: ¿detecta barreras que faltan?</b></summary>
 
-`tests/controls.py` rompe los shaders de 116 formas y comprueba que la prueba da FAIL.
+`tests/controls.py` rompe los shaders de 122 formas y comprueba que la prueba da FAIL.
 Tarda unos 5 minutos con 10 ejecuciones por control, y necesita Python y `build.bat`:
 
 ```powershell
@@ -353,9 +356,9 @@ python tests/controls.py --only "float_" --adapter 1     # un subconjunto, en WA
 ```
 
 Devuelve 0 si no hay ningún control sin detectar, 1 si lo hay o falla un shader original,
-y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 34 de los 116.
+y 2 si algo no se puede ejecutar. En WARP devuelve 1: no detecta 36 de los 122.
 
-**Resultado en la RTX 4070 SUPER:** los 116 se detectan. 115 fallaron en todas las
+**Resultado en la RTX 4070 SUPER:** los 122 se detectan. 121 fallaron en todas las
 ejecuciones; quitar «any: tras limpiar» en `float_divergence_logical256` es una carrera
 que aparece el 90 % de las veces (90 de 100). Con `--reps 1` puede salir como MAL una de
 cada diez veces.

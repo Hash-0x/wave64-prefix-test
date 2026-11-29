@@ -123,6 +123,8 @@ N = ['-D', 'NESTED=1']
 # .cso, título del veredicto, fuente, opciones de dxc, controles, controles redundantes
 TESTS = [
     ('prefix_logical64', 'Ruta lógica de 64 hilos (groupshared + barreras)', 'prefix_logical64.hlsl', [], PREFIX, []),
+    ('prefix_logical256', 'Ruta lógica de 64 hilos, grupos de 256', 'prefix_logical64.hlsl', G256,
+     PREFIX + [('ondas mezcladas en la suma', [swap('lane >= offset', 'gi >= offset')])], []),
     ('divergence_logical64', 'Divergencia en 64 hilos lógicos', 'divergence.hlsl', [], SCAN_INT, []),
     ('divergence_logical256', 'Divergencia en 64 hilos lógicos, grupos de 256', 'divergence.hlsl', G256,
      SCAN_INT + SCAN_INT_256, []),

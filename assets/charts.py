@@ -84,7 +84,7 @@ def cost(t):
 
 # Prueba, grupos de 64, grupos de 256, errores detectados en la GPU, coste frente a la física
 TESTS = [
-    ('Suma exclusiva de enteros', True, False, (5,), '×1,5 (base: sin barreras)'),
+    ('Suma exclusiva de enteros', True, True, (5, 6), '×1,5 · ×1,8 vs. sin barreras'),
     ('Divergencia', True, True, (10, 13), '×3,6 · ×4,7'),
     ('Bucles anidados', True, True, (14, 17), '×3,8 · ×6,4'),
     ('Floats', True, True, (8, 11), 'sin base comparable'),
@@ -130,7 +130,7 @@ def progress(t):
         o.append(text(cols[4] - 9, m + 4.5, price or '—', t['ink'] if price else t['sub'], 13))
     o.append(line(0, H - 12, W, H - 12, t['grid']))
     return svg(W, H, 'Qué está probado',
-               f'{passed} pruebas ejecutadas en PASS y {errors} errores detectados. Faltan la suma de enteros en grupos de 256 y los floats en bucles anidados.', o)
+               f'{passed} pruebas ejecutadas en PASS y {errors} errores detectados. Faltan los floats en bucles anidados.', o)
 
 
 for name, t in THEMES.items():

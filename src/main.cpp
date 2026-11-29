@@ -487,7 +487,7 @@ void RunBench(Gpu& g, std::vector<BenchCase>& cases) {
     }
     const double full = cases[0].us[kReps / 2];
     const double bare = cases[1].us[kReps / 2];
-    std::printf("  Coste aproximado de las barreras: %+.2f us por dispatch (x%.2f)\n", full - bare,
+    std::printf("  Coste aproximado de las barreras (grupos de 64): %+.2f us por dispatch (x%.2f)\n", full - bare,
                 full / bare);
 }
 
@@ -1144,6 +1144,8 @@ int Run(int argc, char** argv) {
         auto pso = CreatePso(g, ReadBinary(shaderDir / file), file);
         return RunPass(g, pso.Get(), groups);
     };
+    const LogicalReport lr256 = AnalyzeLogical(runFile("prefix_logical256.cso", kNumElems / 256), cpu);
+
     const FloatRun floats    = AnalyzeFloats(runFile("float_logical64.cso", kNumGroups));
     const FloatRun floats256 = AnalyzeFloats(runFile("float_logical256.cso", kNumElems / 256));
     std::vector<Record> floatPhysical;
@@ -1182,7 +1184,8 @@ int Run(int argc, char** argv) {
 
     std::printf("\n=== Veredicto ===\n");
     PrintVerdict("Ruta lógica de 64 hilos (groupshared + barreras)", lr);
-    size_t mismatches = lr.mismatches;
+    PrintVerdict("Ruta lógica de 64 hilos, grupos de 256", lr256);
+    size_t mismatches = lr.mismatches + lr256.mismatches;
     for (const auto& d : divs) {
         PrintVerdict((d.title + " en 64 hilos lógicos").c_str(), d.report);
         PrintVerdict((d.title + " en 64 hilos lógicos, grupos de 256").c_str(), d.report256);
@@ -1206,6 +1209,8 @@ int Run(int argc, char** argv) {
         };
         add("lógica64 con barreras", "prefix_logical64.cso");
         add("lógica64 sin barreras", "prefix_logical64_nobarrier.cso");
+        add("lógica64 en grupos de 256 con barreras", "prefix_logical256.cso", kNumElems / 256);
+        add("lógica64 en grupos de 256 sin barreras", "prefix_logical256_nobarrier.cso", kNumElems / 256);
         if (havePhysical) add("física (WavePrefixSum)", "prefix_wave_default.cso");
         add("divergencia lógica64", "divergence_logical64.cso");
         add("divergencia lógica64 en grupos de 256", "divergence_logical256.cso", kNumElems / 256);

@@ -43,8 +43,10 @@ endfunction()
 
 # Ruta 2 (principal): 64 hilos lógicos con groupshared y barreras.
 add_cs_shader(prefix_logical64     shaders/prefix_logical64.hlsl cs_6_0)
+add_cs_shader(prefix_logical256    shaders/prefix_logical64.hlsl cs_6_0 -D GROUP_SIZE=256)
 # Línea base de --bench: la misma ruta sin barreras (resultado incorrecto a propósito).
-add_cs_shader(prefix_logical64_nobarrier shaders/prefix_logical64.hlsl cs_6_0 -D NO_BARRIERS=1)
+add_cs_shader(prefix_logical64_nobarrier  shaders/prefix_logical64.hlsl cs_6_0 -D NO_BARRIERS=1)
+add_cs_shader(prefix_logical256_nobarrier shaders/prefix_logical64.hlsl cs_6_0 -D NO_BARRIERS=1 -D GROUP_SIZE=256)
 # Divergencia: operaciones de onda dentro de ramas y bucles.
 add_cs_shader(divergence_logical64 shaders/divergence.hlsl cs_6_0)
 add_cs_shader(divergence_logical256 shaders/divergence.hlsl cs_6_0 -D GROUP_SIZE=256)
