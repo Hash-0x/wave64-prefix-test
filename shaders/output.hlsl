@@ -1,0 +1,53 @@
+// output.hlsl
+//
+// Escribe en cada píxel un color y una profundidad conocidos, para comparar la mezcla, la prueba de
+// profundidad y los formatos de salida. Solo lo usa --output. Con -D VERTEX=1 es el vertex shader; con
+// -D DEPTH=1, el pixel shader también escribe la profundidad.
+
+cbuffer Constants : register(b0)
+{
+    uint gFlags;  // bits 0 a 7: pasada; 8 a 9: qué valores (0 rampa, 1 bits al azar, 2 al azar en [0, 1], 3 cero)
+};
+
+#if VERTEX
+float4 main(uint id : SV_VertexID) : SV_Position
+{
+    return float4(id == 1 ? 3 : -1, id == 2 ? -3 : 1, 0, 1);
+}
+#else
+#define SIDE 512  // debe coincidir con output.h
+
+uint Hash(uint x)
+{
+    x ^= x >> 16; x *= 0x7feb352du;
+    x ^= x >> 15; x *= 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+
+struct Out
+{
+    float4 color : SV_Target;
+#if DEPTH
+    float  depth : SV_Depth;
+#endif
+};
+
+// Enteros y potencias de dos, para que la CPU use exactamente los mismos valores.
+Out main(float4 pos : SV_Position)
+{
+    const uint n = uint(pos.y) * SIDE + uint(pos.x), pass = gFlags & 0xFF, kind = (gFlags >> 8) & 3;
+    const uint4 h = uint4(Hash(n * 4 + (pass << 24)), Hash(n * 4 + 1 + (pass << 24)), Hash(n * 4 + 2 + (pass << 24)), Hash(n * 4 + 3 + (pass << 24)));
+    Out o;
+    if (kind == 0)      o.color = float4(float(n) * 1.25 / 262144 - 0.125, 1.125 - float(n) * 1.25 / 262144, float2(h.xy & 0xFFFFFF) / 16777216);
+    else if (kind == 1) o.color = asfloat(h);
+    else if (kind == 2) o.color = float4(h % 65537) / 65536;
+    else                o.color = 0;
+#if DEPTH
+    // La segunda pasada repite la profundidad de la primera o se aparta muy poco.
+    const uint d = Hash(n ^ 0x5bd1e995u);
+    o.depth = float(d & 0xFFFF) / 65536;
+    if (pass > 0) o.depth = saturate(o.depth + (float((d >> 16) % 9) - 4) / (1u << (10 + (d >> 20) % 16)));
+#endif
+    return o;
+}
+#endif

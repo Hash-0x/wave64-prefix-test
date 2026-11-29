@@ -1388,9 +1388,10 @@ size_t PrintDebugMessages(ID3D12Device* device) {
 #include "frame.h"
 #include "lod.h"
 #include "raster.h"
+#include "output.h"
 
 void PrintUsage() {
-    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster]\n");
+    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output]\n");
 }
 
 // ------------------------------------------------------------------- main
@@ -1406,6 +1407,7 @@ int Run(int argc, char** argv) {
     bool frame = false;
     bool lod = false;
     bool raster = false;
+    bool output = false;
     fs::path shaderDir, diskDir;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -1420,6 +1422,7 @@ int Run(int argc, char** argv) {
         else if (a == "--frame")                   frame = true;
         else if (a == "--lod")                     lod = true;
         else if (a == "--raster")                  raster = true;
+        else if (a == "--output")                  output = true;
         else if (a == "--disk" && i + 1 < argc)    diskDir = argv[++i];
         else if (a == "--help" || a == "-h") { PrintUsage(); return kExitPass; }
         else { PrintUsage(); return kExitSetupError; }
@@ -1478,7 +1481,7 @@ int Run(int argc, char** argv) {
         return kExitSetupError;
     }
     UploadInput(g, input);
-    if (stream || bc || filter || emulate || frame || lod || raster || !diskDir.empty()) {
+    if (stream || bc || filter || emulate || frame || lod || raster || output || !diskDir.empty()) {
         size_t bad = stream ? RunStreaming(g, shaderDir, input) : 0;
         if (!diskDir.empty()) bad += RunDisk(g, shaderDir, diskDir);
         if (bc) bad += RunBc(g, shaderDir);
@@ -1487,6 +1490,7 @@ int Run(int argc, char** argv) {
         if (frame) bad += RunFrame(g, shaderDir);
         if (lod) bad += RunLod(g, shaderDir, f.highestSM);
         if (raster) bad += RunRaster(g, shaderDir);
+        if (output) bad += RunOutput(g, shaderDir);
         const size_t errors = debug ? PrintDebugMessages(g.device.Get()) : 0;
         debugDump.device = nullptr;
         return bad > 0 ? kExitLogicalFail : errors > 0 ? kExitSetupError : kExitPass;

@@ -108,7 +108,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** image conformance, blending, depth and output formats
+- [ ] **Next:** image conformance, clipping, lines and MSAA resolve
 
 </td>
 <td>
@@ -162,6 +162,7 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
                        [--frame] [--lod] [--raster]
+                       [--output]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
@@ -175,6 +176,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --frame       instead of the tests, measures H1, H2 and H3 in one frame; about 2 minutes
   --lod         instead of the tests, compares LOD and anisotropy with the CPU (H3)
   --raster      instead of the tests, compares rasterization with the CPU
+  --output      instead of the tests, compares output formats, blending and depth
 ```
 
 | Code | Meaning |
@@ -198,7 +200,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 65 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 68 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -684,8 +686,8 @@ repeats the math with integers. It is 8 images of 1024 x 1024 per row, about 3 s
 - **Which pixels are drawn is exact:** top-left rule, vertices at 1/256 of a pixel and standard sample
   positions. There is nothing to imitate here, as long as the other GPU follows the same rules.
 - **The mesh has no gaps or overlaps:** each pixel is drawn exactly once.
-- **Vertices are rounded to even on ties** on both adapters: 0 wrong pixels, versus 178 rounding up and
-  496 truncating.
+- **Vertices are rounded to even on ties** on both adapters, like the reference in the specification: 0
+  wrong pixels, versus 178 rounding up and 496 truncating.
 - **Interpolation is neither exact nor equal:** the values are approximate. The RTX stays at 2e-5 and
   WARP at 2e-3, both in random triangles, which include some very thin ones.
 
@@ -696,8 +698,48 @@ shaders), all 22 give FAIL on both.
 
 > [!NOTE]
 > Only triangles inside the screen: no clipping, lines, conservative rasterization or the 16 samples.
-> Blending, the depth test and output formats are not looked at. What AMD does when interpolating, or
-> whether it rounds vertices the same way, is unknown.
+> What AMD does when interpolating, or whether it rounds vertices the same way, is unknown.
+
+**Output.** `--output` writes known colors and depths and compares what ends up stored, blending and the
+depth test, with 262,144 pixels per row. The [D3D11 specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm) allows 0.6 steps when
+converting to integers (0.5 is ideal rounding) and asks for truncation when losing precision in floats.
+Maximum steps from the ideal:
+
+| Format | RTX | WARP |
+|---|---|---|
+| RGBA8 UNORM | 0.562 | 0.500 |
+| RGBA8 SRGB | 0.600 | **0.843** |
+| RGB10A2 UNORM | 0.562 | 0.500 |
+| R16 UNORM | 0.562 | 0.502 |
+| R8 SNORM | 0.562 | 0.500 |
+| RGBA16 FLOAT and R11G11B10 FLOAT | truncate, 100% | truncate, 100% |
+| R32 FLOAT and D32 FLOAT | exact | exact |
+| D16 UNORM | 0.561 | 0.502 |
+| D24 UNORM | 0.563 | **0.750** |
+
+| Blending: maximum steps | RTX: add, subtract and min | RTX: alpha | RTX: multiply | WARP, all |
+|---|---|---|---|---|
+| RGBA8 UNORM | 0.56 | 1.34 | 1.05 | 0.50 |
+| RGB10A2 UNORM | 0.55 | 1.35 | 1.04 | 0.50 |
+| RGBA8 SRGB, in linear 1/255 | 1.29–3.15 | 3.15 | 3.48 | 1.13–1.15 |
+| RGBA16 FLOAT, of the largest operand | 0.97–1.47 | 2.25 | 1.45 | 0.97–1.00 |
+
+- **The RTX meets the specification everywhere, using up the margin:** it rounds 1/16 of a step before or
+  after the ideal. So 2.8% of the values of an RGBA8 ramp do not come out the same as on WARP.
+- **Blending shows more:** with alpha in RGBA8, 84.1% of the RTX results are the ideal ones, and in sRGB
+  80.9%. The specification only asks to compute with the precision of the format or more.
+- **WARP does not comply in four rows:** the two sRGB ones, D24 and NaN in SNORM, which do not become 0.
+- **The depth test is exact on both** with the values already converted: 0 wrong pixels with `<`, `<=`,
+  `=` and `>`, even though the second pass is extremely close to the first.
+
+**What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth
+and blending within 4 steps, the latter a margin of our own. The RTX passes all 39 rows and WARP, 35. It
+is 100 identical runs on the GPU and 3 on WARP, with 0 debug layer errors and 0 warnings. Out of 23
+deliberate errors 22 are detected; the other one only changes an informative column.
+
+> [!NOTE]
+> Stencil, dithering, blending with several outputs or logic, and MSAA resolve are not looked at. How AMD
+> rounds is unknown, and RTX blending is not modeled bit by bit.
 
 ## What a PASS proves
 
@@ -918,6 +960,7 @@ wave64-prefix-test/
 ├── src/frame.h                   all three hypotheses together (--frame)
 ├── src/lod.h                     LOD and anisotropy against the CPU (--lod)
 ├── src/raster.h                  rasterization against the CPU (--raster)
+├── src/output.h                  output against the CPU (--output)
 ├── tests/controls.py             sensitivity controls
 └── shaders/
     ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers
@@ -931,6 +974,7 @@ wave64-prefix-test/
     ├── filter.hlsl               H3 texture filtering
     ├── lod.hlsl                  H3 LOD and anisotropy
     ├── raster.hlsl               vertex and pixel shader for --raster
+    ├── output.hlsl               vertex and pixel shader for --output
     ├── emulate.hlsl              BC1 and filter in the shader, H3
     └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
                                   path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)

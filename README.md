@@ -104,7 +104,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** conformidad de imagen, mezcla, profundidad y formatos de salida
+- [ ] **Siguiente:** conformidad de imagen, recorte, líneas y resolver MSAA
 
 </td>
 <td>
@@ -158,6 +158,7 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
                        [--frame] [--lod] [--raster]
+                       [--output]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
@@ -171,6 +172,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --frame       en lugar de las pruebas, mide H1, H2 y H3 en un fotograma; unos 2 minutos
   --lod         en lugar de las pruebas, compara el LOD y el anisótropo con la CPU (H3)
   --raster      en lugar de las pruebas, compara el rasterizado con la CPU
+  --output      en lugar de las pruebas, compara formatos de salida, mezcla y profundidad
 ```
 
 | Código | Significado |
@@ -194,7 +196,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Compilar con CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 65 shaders salen idénticos
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 68 shaders salen idénticos
 byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
@@ -679,8 +681,8 @@ las cuentas con enteros. Son 8 imágenes de 1024 x 1024 por fila, unos 3 segundo
 - **Qué píxeles se dibujan es exacto:** regla de arriba-izquierda, vértices a 1/256 de píxel y posiciones
   estándar de las muestras. Aquí no hay nada que imitar, siempre que la otra GPU siga las mismas reglas.
 - **La malla no tiene huecos ni solapes:** cada píxel se dibuja exactamente una vez.
-- **Los vértices se redondean al par en los empates** en los dos adaptadores: 0 píxeles mal, frente a 178
-  si se redondea hacia arriba y 496 si se trunca.
+- **Los vértices se redondean al par en los empates** en los dos adaptadores, como la referencia de la
+  especificación: 0 píxeles mal, frente a 178 si se redondea hacia arriba y 496 si se trunca.
 - **La interpolación no es exacta ni igual:** los valores son aproximados. La RTX se queda en 2e-5 y WARP
   en 2e-3, los dos en triángulos al azar, que incluyen algunos muy finos.
 
@@ -691,8 +693,48 @@ avisos de la capa de depuración. De 22 errores a propósito (16 en la referenci
 
 > [!NOTE]
 > Solo triángulos dentro de la pantalla: ni recorte, ni líneas, ni rasterizado conservador, ni las 16
-> muestras. No se miran la mezcla, la prueba de profundidad ni los formatos de salida. No se sabe qué
-> hace AMD al interpolar ni si redondea los vértices igual.
+> muestras. No se sabe qué hace AMD al interpolar ni si redondea los vértices igual.
+
+**Salida.** `--output` escribe colores y profundidades conocidos y compara lo que queda guardado, la mezcla
+y la prueba de profundidad, con 262 144 píxeles por fila. La [especificación de D3D11](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm) admite 0,6
+pasos al pasar a enteros (0,5 es el redondeo ideal) y pide truncar al perder precisión en flotantes.
+Pasos máximos frente al ideal:
+
+| Formato | RTX | WARP |
+|---|---|---|
+| RGBA8 UNORM | 0,562 | 0,500 |
+| RGBA8 SRGB | 0,600 | **0,843** |
+| RGB10A2 UNORM | 0,562 | 0,500 |
+| R16 UNORM | 0,562 | 0,502 |
+| R8 SNORM | 0,562 | 0,500 |
+| RGBA16 FLOAT y R11G11B10 FLOAT | truncan, 100 % | truncan, 100 % |
+| R32 FLOAT y D32 FLOAT | exactos | exactos |
+| D16 UNORM | 0,561 | 0,502 |
+| D24 UNORM | 0,563 | **0,750** |
+
+| Mezcla: pasos máximos | RTX: suma, resta y mínimo | RTX: alfa | RTX: producto | WARP, todas |
+|---|---|---|---|---|
+| RGBA8 UNORM | 0,56 | 1,34 | 1,05 | 0,50 |
+| RGB10A2 UNORM | 0,55 | 1,35 | 1,04 | 0,50 |
+| RGBA8 SRGB, en 1/255 lineal | 1,29–3,15 | 3,15 | 3,48 | 1,13–1,15 |
+| RGBA16 FLOAT, del mayor operando | 0,97–1,47 | 2,25 | 1,45 | 0,97–1,00 |
+
+- **La RTX cumple la especificación en todo, apurando el margen:** redondea 1/16 de paso antes o después de lo
+  ideal. Así que el 2,8 % de los valores de una rampa en RGBA8 no salen iguales a los de WARP.
+- **La mezcla se nota más:** con alfa en RGBA8, el 84,1 % de los resultados de la RTX son los ideales, y
+  en sRGB el 80,9 %. La especificación solo pide calcular con la precisión del formato o más.
+- **WARP no cumple en cuatro filas:** las dos de sRGB, D24 y los NaN en SNORM, que no pasan a 0.
+- **La prueba de profundidad es exacta en los dos** con los valores ya convertidos: 0 píxeles mal con `<`,
+  `<=`, `=` y `>`, aunque la segunda pasada se aparte poquísimo de la primera.
+
+**Qué da PASS:** 0,6 pasos en los formatos enteros, truncar en los flotantes, los NaN donde tocan, la
+profundidad exacta y la mezcla a menos de 4 pasos, este último un margen propio. La RTX pasa las 39 filas y
+WARP, 35. Son 100 ejecuciones iguales en la GPU y 3 en WARP, con 0 errores y 0 avisos de la capa de
+depuración. De 23 errores a propósito se detectan 22; el otro solo cambia una columna informativa.
+
+> [!NOTE]
+> No se miran el estarcido, el ditherizado, la mezcla con varias salidas ni lógica, ni resolver MSAA. No se sabe
+> cómo redondea AMD, y la mezcla de la RTX no está modelada bit a bit.
 
 ## Qué demuestra un PASS
 
@@ -912,6 +954,7 @@ wave64-prefix-test/
 ├── src/frame.h                   las tres hipótesis juntas (--frame)
 ├── src/lod.h                     LOD y anisótropo frente a la CPU (--lod)
 ├── src/raster.h                  rasterizado frente a la CPU (--raster)
+├── src/output.h                  salida frente a la CPU (--output)
 ├── tests/controls.py             controles de sensibilidad
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
@@ -925,6 +968,7 @@ wave64-prefix-test/
     ├── filter.hlsl               filtrado de texturas de H3
     ├── lod.hlsl                  LOD y anisótropo, de H3
     ├── raster.hlsl               vertex y pixel shader de --raster
+    ├── output.hlsl               vertex y pixel shader de --output
     ├── emulate.hlsl              BC1 y filtro en el shader, de H3
     └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
                                   ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)

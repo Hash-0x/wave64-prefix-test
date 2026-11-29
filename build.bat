@@ -71,5 +71,8 @@ dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\lod_grad.cso" "%SRC%\shaders\l
 dxc -T cs_6_6 -E main -HV 2021 -D AUTO=1 -Fo "%OUT%\shaders\lod_auto.cso" "%SRC%\shaders\lod.hlsl" || exit /b 1
 dxc -T vs_6_0 -E main -HV 2021 -D VERTEX=1 -Fo "%OUT%\shaders\raster_vs.cso" "%SRC%\shaders\raster.hlsl" || exit /b 1
 dxc -T ps_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\raster_ps.cso" "%SRC%\shaders\raster.hlsl" || exit /b 1
+dxc -T vs_6_0 -E main -HV 2021 -D VERTEX=1 -Fo "%OUT%\shaders\output_vs.cso" "%SRC%\shaders\output.hlsl" || exit /b 1
+dxc -T ps_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\output_ps.cso" "%SRC%\shaders\output.hlsl" || exit /b 1
+dxc -T ps_6_0 -E main -HV 2021 -D DEPTH=1 -Fo "%OUT%\shaders\output_ps_depth.cso" "%SRC%\shaders\output.hlsl" || exit /b 1
 cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\main.cpp" /Fo:"%OUT%\\" /Fe:"%OUT%\wave64_prefix_test.exe" /link d3d12.lib dxgi.lib || exit /b 1
 echo BUILD OK

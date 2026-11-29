@@ -55,7 +55,7 @@ RasterVertex MakeRasterVertex(UINT id, UINT flags) {
 
 enum class Snap { Up, Even, Down };
 
-// A 1/256 de píxel. La especificación pide esa precisión, pero no dice qué hacer en los empates.
+// A 1/256 de píxel. La referencia de la especificación redondea al par, pero admite 0.6 pasos de error.
 int SnapVertex(int v, Snap snap) {
     const int q = v >> 2, rest = v & 3;
     if (snap == Snap::Down) return q;
