@@ -1,5 +1,6 @@
-"""Genera los SVG del README: python assets/charts.py"""
+"""Genera los SVG de los README, en español e inglés: python assets/charts.py"""
 import os
+import re
 
 OUT = os.path.dirname(os.path.abspath(__file__))
 
@@ -10,9 +11,65 @@ THEMES = {
 FONT = "font-family=\"system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif\""
 
 
+EN = {
+    'Suma prefija de 64 unos': 'Prefix sum of 64 ones',
+    'La onda física de 32 lanes reinicia en el índice 32; la traducción a 64 hilos lógicos no.':
+        'The physical 32-lane wave restarts at index 32; the translation to 64 logical threads does not.',
+    'Índice del hilo en el grupo': 'Thread index within the group',
+    'Emulada = CPU': 'Emulated = CPU',
+    'termina en 63': 'ends at 63',
+    'Física (32 lanes)': 'Physical (32 lanes)',
+    'termina en 31': 'ends at 31',
+    'Suma prefija de 64 unos: emulada frente a física': 'Prefix sum of 64 ones: emulated vs. physical',
+    'La ruta emulada sube de 0 a 63 y coincide con la CPU. La física sube de 0 a 31, vuelve a 0 en el índice 32 y termina en 31.':
+        'The emulated path climbs from 0 to 63 and matches the CPU. The physical one climbs from 0 to 31, drops to 0 at index 32 and ends at 31.',
+    'Coste de emular wave64 frente a la ruta física': 'Cost of emulating wave64 vs. the physical path',
+    'Tiempo de GPU por dispatch en una RTX 4070 SUPER. Menos es mejor; 1 = ruta física.':
+        'GPU time per dispatch on an RTX 4070 SUPER. Lower is better; 1 = physical path.',
+    'Grupos de 64 hilos': 'Groups of 64 threads',
+    'Grupos de 256 hilos': 'Groups of 256 threads',
+    'ruta física': 'physical path',
+    'Divergencia': 'Divergence',
+    'Bucles anidados': 'Nested loops',
+    'Tres niveles con return': 'Three levels with return',
+    'Floats': 'Floats',
+    'Floats con divergencia': 'Floats with divergence',
+    'Floats en bucles anidados': 'Floats in nested loops',
+    'NaN, infinitos y denormales': 'NaN, infinities and denormals',
+    'Suma exclusiva de enteros': 'Exclusive sum of integers',
+    'Qué está probado': 'What has been tested',
+    '29 de noviembre de 2026 · RTX 4070 SUPER y WARP': 'November 29, 2026 · RTX 4070 SUPER and WARP',
+    'pruebas ejecutadas en PASS': 'tests run are PASS',
+    'errores a propósito detectados por la GPU': 'deliberate errors detected by the GPU',
+    'valores comparados en cada prueba': 'values compared in each test',
+    '1 048 576': '1,048,576',
+    'Prueba': 'Test',
+    'Grupos de 64': 'Groups of 64',
+    'Grupos de 256': 'Groups of 256',
+    'Errores detectados': 'Errors detected',
+    'Coste (física = ×1)': 'Cost (physical = ×1)',
+    'PASS': 'PASS',
+    'Falta': 'To do',
+    'sin base comparable': 'no comparable baseline',
+    '×1,5 · ×1,8 vs. sin barreras': '×1.5 · ×1.8 vs. no barriers',
+}
+LANG = 'es'
+
+
+def tr(s):
+    if LANG == 'es':
+        return s
+    if s in EN:
+        return EN[s]
+    s = re.sub(r'^(\d+) de (\d+)$', r'\1 / \2', s)
+    if re.search(r'[^\W\d_]', s):
+        raise KeyError(f'Falta la traducción de: {s}')
+    return re.sub(r'(\d),(\d)', r'\1.\2', s)
+
+
 def text(x, y, s, fill, size=13, anchor='start', weight=400):
     return (f'<text x="{x:.1f}" y="{y:.1f}" fill="{fill}" font-size="{size}" '
-            f'text-anchor="{anchor}" font-weight="{weight}">{s}</text>')
+            f'text-anchor="{anchor}" font-weight="{weight}">{tr(s)}</text>')
 
 
 def line(x1, y1, x2, y2, c, w=1, dash=''):
@@ -21,6 +78,7 @@ def line(x1, y1, x2, y2, c, w=1, dash=''):
 
 
 def svg(w, h, title, desc, body):
+    title = tr(title)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" '
             f'aria-labelledby="t d" {FONT}><title id="t">{title}</title><desc id="d">{desc}</desc>\n'
             + '\n'.join(body) + '\n</svg>\n')
@@ -49,7 +107,7 @@ def prefix(t):
     o.append(text(R + 16, Y(31) - 2, 'Física (32 lanes)', t['ink'], 13, weight=600))
     o.append(text(R + 16, Y(31) + 16, 'termina en 31', t['sub'], 12))
     return svg(W, H, 'Suma prefija de 64 unos: emulada frente a física',
-               'La ruta emulada sube de 0 a 63 y coincide con la CPU. La física sube de 0 a 31, vuelve a 0 en el índice 32 y termina en 31.', o)
+               tr('La ruta emulada sube de 0 a 63 y coincide con la CPU. La física sube de 0 a 31, vuelve a 0 en el índice 32 y termina en 31.'), o)
 
 
 COST = [('Divergencia', 3.6, 4.7), ('Bucles anidados', 3.8, 6.4), ('Tres niveles con return', 4.6, 8.7),
@@ -81,7 +139,7 @@ def cost(t):
     o.append(line(X(1), T, X(1), B + 2, t['ink'], 1.5, '4 4'))
     o.append(text(X(1), B + 38, 'ruta física', t['sub'], 12, 'middle'))
     return svg(W, H, 'Coste de emular wave64 frente a la ruta física',
-               'Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Tres niveles con return: 4,6 y 8,7. Floats con divergencia: 3,2 y 3,4. Floats en bucles anidados: 2,8 y 3,9.', o)
+               ' '.join(f'{tr(n)}: 64 ×{a}, 256 ×{b}.' for n, a, b in COST), o)
 
 
 # Prueba, grupos de 64, grupos de 256, errores detectados en la GPU, coste frente a la física
@@ -134,10 +192,12 @@ def progress(t):
         o.append(text(cols[4] - 9, m + 4.5, price or '—', t['ink'] if price else t['sub'], 13))
     o.append(line(0, H - 12, W, H - 12, t['grid']))
     return svg(W, H, 'Qué está probado',
-               f'{passed} pruebas ejecutadas en PASS y {errors} errores detectados. Faltan NaN, infinitos y denormales.', o)
+               f'{passed} {tr(tiles[0][1])}. {errors} {tr(tiles[1][1])}. '
+               + ' '.join(f'{tr("Falta")}: {tr(n)}.' for n, a, b, _, _ in TESTS if not (a and b)), o)
 
 
-for name, t in THEMES.items():
-    for f, make in (('prefix', prefix), ('cost', cost), ('progress', progress)):
-        with open(f'{OUT}/{f}-{name}.svg', 'w', encoding='utf-8', newline='\n') as h:
-            h.write(make(t))
+for LANG, suffix in (('es', ''), ('en', '-en')):
+    for name, t in THEMES.items():
+        for f, make in (('prefix', prefix), ('cost', cost), ('progress', progress)):
+            with open(f'{OUT}/{f}{suffix}-{name}.svg', 'w', encoding='utf-8', newline='\n') as h:
+                h.write(make(t))

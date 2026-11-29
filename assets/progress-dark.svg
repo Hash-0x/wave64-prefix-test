@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 562" width="880" height="562" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Qué está probado</title><desc id="d">14 pruebas ejecutadas en PASS y 211 errores detectados. Faltan NaN, infinitos y denormales.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 562" width="880" height="562" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Qué está probado</title><desc id="d">14 pruebas ejecutadas en PASS. 211 errores a propósito detectados por la GPU. Falta: NaN, infinitos y denormales.</desc>
 <text x="0.0" y="24.0" fill="#f0efec" font-size="18" text-anchor="start" font-weight="600">Qué está probado</text>
 <text x="0.0" y="46.0" fill="#c3c2b7" font-size="13" text-anchor="start" font-weight="400">29 de noviembre de 2026 · RTX 4070 SUPER y WARP</text>
 <rect x="0" y="66" width="284" height="88" rx="8" fill="#161b22"/>

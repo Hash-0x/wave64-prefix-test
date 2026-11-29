@@ -1,6 +1,10 @@
 <h1 align="center">wave64-prefix-test</h1>
 
 <p align="center">
+  <b>Español</b> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
   ¿Puede una GPU con ondas de 32 lanes comportarse como una de 64?<br>
   Pruebas de corrección y coste en Direct3D 12, valor por valor frente a la CPU.
 </p>
@@ -460,7 +464,7 @@ comparación nativa OMITIDA si el rango de onda es [32, 32].
 wave64-prefix-test/
 ├── CMakeLists.txt
 ├── build.bat                     compila sin CMake
-├── assets/                       gráficos de este README (charts.py los genera)
+├── assets/                       gráficos de los README (charts.py los genera)
 ├── src/main.cpp                  host D3D12 en C++17
 ├── tests/controls.py             controles de sensibilidad
 └── shaders/

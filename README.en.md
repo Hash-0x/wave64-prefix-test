@@ -1,0 +1,483 @@
+<h1 align="center">wave64-prefix-test</h1>
+
+<p align="center">
+  <a href="README.md">Español</a> · <b>English</b>
+</p>
+
+<p align="center">
+  Can a GPU with 32-lane waves behave like one with 64?<br>
+  Correctness and cost tests in Direct3D 12, checked value by value against the CPU.
+</p>
+
+<p align="center">
+  <img alt="Direct3D: 12" src="https://img.shields.io/badge/Direct3D-12-2a78d6?style=flat-square">
+  <img alt="HLSL: SM 6.0" src="https://img.shields.io/badge/HLSL-SM%206.0-2a78d6?style=flat-square">
+  <img alt="C++: 17" src="https://img.shields.io/badge/C%2B%2B-17-2a78d6?style=flat-square">
+  <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
+  <img alt="status: in progress" src="https://img.shields.io/badge/status-in%20progress-eb6834?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#progress">Progress</a> ·
+  <a href="#what-is-left">What is left</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#cost">Cost</a> ·
+  <a href="#what-a-pass-proves">What a PASS proves</a> ·
+  <a href="#details">Details</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/prefix-en-dark.svg">
+  <img alt="Prefix sum of 64 ones: the emulated one reaches 63 and matches the CPU; the physical one restarts at index 32 and ends at 31" src="assets/prefix-en-light.svg" width="880">
+</picture>
+
+> [!NOTE]
+> This is a translation of [README.md](README.md). Code comments and program output are in
+> Spanish; quoted names such as `OMITIDA` (skipped) or `MAL` (bad) appear that way on screen.
+
+## Progress
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/progress-en-dark.svg">
+  <img alt="14 of 14 tests run are PASS and the GPU detects 211 of 211 errors. NaN, infinities and denormals are missing" src="assets/progress-en-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>View as a table, with repetitions</b></summary>
+
+| Test | Groups | RTX 4070 SUPER | WARP | Cost vs. physical |
+|:--|:-:|:-:|:-:|:-:|
+| Exclusive sum, integers | 64 / 256 | ✅ 100/100 | ✅ 3/3 | barriers, ×1.5 / ×1.8 |
+| Divergence (`if`/`else` and loop) | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3.6 / ×4.7 |
+| Nested loops | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3.8 / ×6.4 |
+| Three loop levels with `return` | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×4.6 / ×8.7 |
+| Floats: sum, minimum, maximum, fixed point | 64 / 256 | ✅ 100/100 | ✅ 3/3 | no comparable baseline |
+| Floats with divergence | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3.2 / ×3.4 |
+| Floats in nested loops | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×2.8 / ×3.9 |
+
+✅ counts runs with PASS, on driver 32.0.16.2124. WARP is Microsoft's software adapter.
+Under "Errors detected" and "Cost", the first figure is for groups of 64 and the second for
+groups of 256. One of the 211 errors is only detected 90% of the time (see "Sensitivity").
+Leaving the loop per individual wave is not counted: it has not been run on the GPU.
+
+</details>
+
+### Conclusions so far
+
+- With integers, the emulation is bit-for-bit identical in everything tested.
+- With float sums it is deterministic and accurate, but it cannot be guaranteed to give the
+  same bits as the original hardware.
+- Divergence is what is expensive, especially nested loops in groups of 256.
+- These are synthetic programs: they support the idea that the hard part is wave operations
+  and synchronization, but they do not prove it.
+
+### Where the hypothesis stands
+
+| Hypothesis | Status | What is known |
+|:--|:--|:--|
+| **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
+| **H2.** Memory and streaming over PCIe weigh the most | ⚪ Not started | — |
+| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | ⚪ Not started | — |
+
+## What is left
+
+<table>
+<tr>
+<th width="300">🟢 Can be done now</th>
+<th width="300">🟡 Needs something else</th>
+<th width="300">⚪ Not started</th>
+</tr>
+<tr valign="top">
+<td>
+
+- [ ] **Next:** NaN, infinities, denormals and `min16float`
+- [ ] Comparable baseline for the cost of floats
+
+</td>
+<td>
+
+- [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
+- [ ] Try the `CMakeLists.txt`<br><sub>install CMake</sub>
+- [ ] D3D12 debug layer<br><sub>install Graphics Tools</sub>
+- [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
+
+</td>
+<td>
+
+- [ ] Translate from RDNA 2 binaries
+- [ ] Image conformance
+- [ ] H2: streaming under pressure
+- [ ] H3: resource fidelity
+
+</td>
+</tr>
+</table>
+
+## How it works
+
+```mermaid
+flowchart LR
+    I["Synthetic data<br>fixed seed"] --> CPU["CPU reference<br>64-lane wave"]
+    I --> L["Emulated path<br>groupshared + barriers"]
+    I --> F["Physical path<br>wave intrinsics"]
+    CPU --> C{"Equal,<br>value by value?"}
+    L --> C
+    C -- yes --> P["PASS · code 0"]
+    C -- no --> X["FAIL · code 1"]
+    F -. "diagnostic only" .-> R["Validates the CPU model<br>against real waves"]
+```
+
+- **Branches:** they become predicates, so that every thread reaches every barrier.
+- **Loops:** they end by a vote of the whole group, not of each wave.
+- **Wave operations:** they are rebuilt with `groupshared`, atomics and barriers, without depending on the width or the order of the physical lanes.
+
+## Getting started
+
+You need Windows 10 or 11 and Visual Studio 2022 Build Tools with **Desktop development
+with C++**. `build.bat` finds the tools through `vswhere`:
+
+```powershell
+.\build.bat
+.\build\bin\wave64_prefix_test.exe
+```
+
+<details>
+<summary><b>Options and exit codes</b></summary>
+
+```
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
+  --adapter N   index of the adapter in the printed list (default: the first hardware one)
+  --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
+  --debug       enables the D3D12 debug layer (needs Windows "Graphics Tools")
+  --bench       measures GPU times after the test; does not change the exit code
+```
+
+| Code | Meaning |
+|---|---|
+| 0 | The logical paths (sum, divergence, nested loops, three levels with `return`, floats, floats with divergence and floats in nested loops, in groups of 64 and 256) match the CPU in all 1,048,576 values of each one (PASS) |
+| 1 | Some logical path differs from the CPU (FAIL) |
+| 2 | Setup error: no device, no SM 6.0, shader not found, etc. |
+
+</details>
+
+<details>
+<summary><b>Full requirements</b></summary>
+
+- Windows 10 (1803 or later) or Windows 11, with a GPU and driver that support D3D12 and Shader Model 6.0.
+- Visual Studio 2022 Build Tools with the **Desktop development with C++** workload. It includes MSVC, the Windows SDK (which brings `dxc.exe` and `dxil.dll`) and "C++ CMake tools for Windows".
+- The native path also needs the D3D12 runtime and the driver to support SM 6.6. Otherwise it is reported as OMITIDA (skipped) and the main test runs anyway.
+
+</details>
+
+<details>
+<summary><b>Building with CMake (not tested yet)</b></summary>
+
+```powershell
+# 1. Load the x64 Build Tools environment into the current session
+& "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+# 2. Check the tools
+cmake --version
+where.exe dxc
+
+# 3. Configure, build (C++ and shaders) and run
+cd C:\path\to\wave64-prefix-test
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+.\build\bin\wave64_prefix_test.exe
+"Exit code: $LASTEXITCODE"
+```
+
+If `where.exe dxc` finds nothing, or you want a newer DXC (a release from GitHub
+`microsoft/DirectXShaderCompiler`, unzipped for example into `C:\tools\dxc`):
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools\dxc\bin\x64\dxc.exe"
+```
+
+</details>
+
+## Cost
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/cost-en-dark.svg">
+  <img alt="Cost vs. the physical path. Divergence: 3.6 with groups of 64 and 4.7 with 256. Nested loops: 3.8 and 6.4. Three levels with return: 4.6 and 8.7. Floats with divergence: 3.2 and 3.4. Floats in nested loops: 2.8 and 3.9" src="assets/cost-en-light.svg" width="880">
+</picture>
+
+> [!NOTE]
+> The comparison is indicative: the physical path computes a different result and its loops
+> may run a different number of iterations.
+
+<details>
+<summary><b>Timing tables and measurement method</b></summary>
+
+GPU timestamps around 16 dispatches per interval, 50 warm-up repetitions and 100
+measurements, with the order of the paths rotating and one command list per repetition. On
+NVIDIA, timestamps advance in steps of ~1 us even though the reported frequency is higher;
+that is why a single dispatch is not measured.
+
+Measured on an RTX 4070 SUPER (driver 32.0.16.2124), 16,384 groups, median per dispatch over
+5 runs:
+
+| Path | us per dispatch |
+|---|---|
+| Logical 64 with barriers | 17.0–19.7 |
+| Logical 64 without barriers (wrong result) | 11.4–12.8 |
+| Physical (`WavePrefixSum`) | 25.8–28.9 |
+| Logical 64 in groups of 256, with barriers | 21.5–21.6 |
+| Logical 64 in groups of 256, without barriers (wrong result) | 12.2 |
+
+With barriers, the dispatch takes about **1.5 times** as long as without them (x1.49–x1.54, between +5.6 and +6.9 us).
+In groups of 256 the ratio rises to **x1.77** (+9.3 us).
+
+- The baseline is the same path without barriers, not the physical one: `WavePrefixSum` is
+  slower than the logical path on this GPU, and subtracting it would give a negative cost.
+- The figure also includes whatever the driver can optimize when there are no barriers. It is
+  an approximation, not the isolated cost of the instruction.
+- Absolute time varies by ~15% with the GPU clock; the ratio is more stable.
+  `ID3D12Device::SetStablePowerState(TRUE)` would reduce it, but it requires Windows
+  developer mode.
+
+#### Divergence
+
+Median per dispatch of 1,048,576 threads, over 5 runs:
+
+| Path | us per dispatch | vs. physical |
+|---|---|---|
+| 64 logical threads, groups of 64 | 57.3–57.4 | x3.6 |
+| 64 logical threads, groups of 256 | 74.7–74.8 | x4.7 |
+| Physical (32-lane waves) | 15.9 | x1 |
+
+- Going from 64 to 256 costs x1.30, but it is not all due to the wider barriers. The 64
+  version with unsimplified indices (`gi / 64`, `gi % 64`) takes 70.3–70.6 us, so about 13 us
+  come from there and only about 4–5 us from the rest.
+- The comparison with the physical path is indicative: it gives a different result and its
+  loop may run a different number of iterations.
+
+#### Nested loops
+
+| Path | us per dispatch | vs. physical |
+|---|---|---|
+| 64 logical threads, groups of 64 | 142.9–143.4 | x3.8 |
+| 64 logical threads, groups of 256 | 228.4–242.6 | x6.1–x6.5 |
+| Physical (32-lane waves) | 37.4–37.5 | x1 |
+
+- Going from 64 to 256 costs between x1.60 and x1.69, more than without nesting (x1.30). With
+  unsimplified indices the 64 version takes 168–180 us, so here most of the difference does
+  not come from the indices. How much is due to the wider barriers and how much to waiting in
+  each loop for the slowest of the four waves has not been separated.
+
+#### Three levels with return
+
+| Path | us per dispatch | vs. physical |
+|---|---|---|
+| 64 logical threads, groups of 64 | 217.6–230.7 | x4.6 |
+| 64 logical threads, groups of 256 | 405.6–420.3 | x8.5–x8.8 |
+| Physical (32-lane waves) | 47.7–47.9 | x1 |
+
+#### Floats
+
+| Path | us per dispatch | vs. physical |
+|---|---|---|
+| Floats, groups of 64 | 26.8–26.9 | not comparable |
+| Floats, groups of 256 | 26.1 | not comparable |
+| Floats with divergence, groups of 64 | 107.4–107.7 | x3.2 |
+| Floats with divergence, groups of 256 | 116.3–116.6 | x3.4 |
+| Floats with divergence, physical (32-lane waves) | 33.8–33.9 | x1 |
+| Floats in nested loops, groups of 64 | 203.0–203.4 | x2.8 |
+| Floats in nested loops, groups of 256 | 283.3–283.9 | x3.9 |
+| Floats in nested loops, physical (32-lane waves) | 73.0–73.2 | x1 |
+
+- `float_wave.cso` only computes the sum, so it is no baseline for `floats.hlsl`.
+- The physical divergence path computes a different result and does not write the minimum:
+  the comparison is indicative.
+
+</details>
+
+## What a PASS proves
+
+That, on that adapter and with that driver, D3D12 reproduces **bit for bit** the semantics of
+an exclusive prefix sum of 64 logical threads with integers. It does so only with
+`SV_GroupIndex`, `groupshared` and group barriers, without depending on the width or the
+order of the physical lanes.
+
+The divergence test adds that `WavePrefixSum`, `WavePrefixCountBits` and
+`WaveActiveCountBits` are reproduced bit for bit inside an `if`/`else` and a loop with an
+early exit, also with another divergent loop nested inside, for 8 patterns of active lanes
+and groups of 64 and 256 threads.
+
+The three-level test adds a `return` in the innermost loop. After it, the physical wave is
+not defined the same way everywhere: the RTX 4070 SUPER brings the lanes back together after
+the `if`/`else`, and the reference matches it (0 mismatches); WARP does not, and differs in
+376,085 values, all of them in the final count. The translation passes on both because it
+assumes they come back together; what the original hardware does is not known.
+
+The float test proves that the translation is deterministic: it always sums in the same
+tree, which the CPU reproduces bit for bit, and the minimum, the maximum and the fixed point
+are exact. It does **not** prove that it matches a console's float sum bit for bit: HLSL does
+not fix the order of `WavePrefixSum`, and AMD's is not public.
+
+| Measured with rounding (odd groups) | RTX 4070 SUPER | WARP |
+|---|---|---|
+| Emulated sum equal to the sequential one | 174,591 of 524,288 (33%) | same |
+| Physical `WavePrefixSum` equal to the sequential one | 235,886 of 524,288 (45%) | 524,288 (100%) |
+| Worst error of the emulated sum / theoretical bound | 0.49 | 0.49 |
+
+With data whose partial sums are exact (even groups), everything matches bit for bit.
+
+With divergence, the summation order also changes the control flow: 35,084 of 524,288 lanes
+with rounding run a different number of iterations when summing in a tree instead of in
+sequence. The emulated sum equals the sequential one in 195,985 (37%), and the physical one
+of the RTX 4070 SUPER equals its own sequential reference in 249,371 (48%; WARP, 100%).
+With nested loops the figures are 36,889 lanes, 167,689 (32%) and 218,309 (42%; WARP, 100%).
+
+> [!WARNING]
+> **What it does not cover.** It does not cover more than three loop levels, NaN, infinities,
+> denormals, `min16float` or equivalence with a real console. It assumes the logical wave is
+> `SV_GroupIndex / 64` and the lane `SV_GroupIndex % 64`; HLSL does not guarantee that the
+> original hardware distributes threads that way.
+
+## Details
+
+<details>
+<summary><b>Tests and shaders</b></summary>
+
+| Path | Shader | What it is for | Does it decide the result? |
+|---|---|---|---|
+| 1. Physical | `prefix_wave_default.cso` (cs_6_0) | `WavePrefixSum` with whatever wave the driver picks. Records `WaveGetLaneCount`, `WaveGetLaneIndex` and a wave id to see where the sum restarts. | No (diagnostic) |
+| 2. Logical 64 | `prefix_logical64.cso` (cs_6_0) | Scan over `SV_GroupIndex` with `groupshared` and barriers in uniform flow. Uses no wave intrinsics. | **Yes**: PASS/FAIL and exit code |
+| 2b. Logical 64, groups of 256 | `prefix_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | The same sum with 4 logical waves per group. | **Yes** |
+| 3. Native | `prefix_wave_native64.cso` (cs_6_6) | `[WaveSize(64)]`, only if the adapter declares 64 within `[WaveLaneCountMin, WaveLaneCountMax]` and SM 6.6. | No (reported separately) |
+| Divergence | `divergence_logical64.cso` (cs_6_0) | 64-lane sum and ballot inside a divergent `if`/`else` and loop, translated with predicates. | **Yes** |
+| Divergence 256 | `divergence_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | The same with 4 logical waves per group, each with a different lane pattern and iteration count. | **Yes** |
+| Nested loops | `nested_logical64.cso` and `nested_logical256.cso` (`-D NESTED=1`) | One divergent loop inside another, each with its own vote and early exit. `nested_wave.cso` is its physical version. | **Yes** |
+| Three levels with `return` | `deep_logical64.cso` and `deep_logical256.cso` (`-D DEEP=1`) | Three divergent loops; the innermost one does `return` and the lane stops counting in everything after it. `deep_wave.cso` is the physical version. | **Yes** |
+| Physical divergence | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | The original program with the driver's wave. Validates the CPU reference against hardware. | No (diagnostic) |
+| Floats | `float_logical64.cso` and `float_logical256.cso` (cs_6_0) | Exclusive sum, minimum and maximum of floats, and the sum in fixed point. `float_wave.cso` is the physical `WavePrefixSum`. | **Yes** |
+| Floats with divergence | `float_divergence_logical64.cso` and `float_divergence_logical256.cso` | Float sums and minimums inside branches and a loop whose exit depends on the last bits. `float_divergence_wave.cso` is the physical version. | **Yes** |
+| Floats in nested loops | `float_nested_logical64.cso` and `float_nested_logical256.cso` (`-D NESTED=1`) | A float loop inside another; the iterations and exit of the inner one depend on the bits of the result. `float_nested_wave.cso` is the physical version. | **Yes** |
+
+Input data (16,384 groups of 64; the output table shows the first two):
+
+- **Case 0:** 64 values equal to 1. The CPU must give `e[31]=31`, `e[32]=32`, `e[63]=63`; the program checks it before using the GPU.
+- **Case 1 and remaining groups:** integers 0..15 generated with an LCG of fixed seed `0x5EED1234`. It is an explicit LCG, not `std::uniform_int_distribution`, so that the sequence is the same with any compiler.
+
+The physical path is validated without assuming any lane order. The CPU groups the threads
+by `(group, WaveReadLaneFirst(SV_GroupIndex))`, sorts them by physical lane and recomputes
+the sum in that order.
+
+</details>
+
+<details>
+<summary><b>Sensitivity: does it detect missing barriers?</b></summary>
+
+`tests/controls.py` breaks the shaders in 211 ways and checks that the test gives FAIL. It
+takes about 10 minutes with 10 runs per control, and needs Python and `build.bat`:
+
+```powershell
+python tests/controls.py                                 # all of them
+python tests/controls.py --reps 1                        # quick, about a minute
+python tests/controls.py --only "float_" --adapter 1     # a subset, on WARP
+```
+
+It returns 0 if no control goes undetected, 1 if one does or an original shader fails, and 2
+if something cannot run. On WARP it returns 1: it misses 56 of the 211.
+
+**Result on the RTX 4070 SUPER:** all 211 are detected. 210 failed in every run; removing
+"any: tras limpiar" (after clearing) in `float_divergence_logical256` is a race that shows up
+90% of the time (90 out of 100; in batches of 10, between 7 and 10). With `--reps 1` it may
+show as MAL (bad) one time in ten.
+
+The rest of the section summarizes the measurements made by hand before automating them.
+
+Measured on an RTX 4070 SUPER and on WARP (`--adapter 1`) by removing barriers from
+`prefix_logical64.hlsl`. With only 2 groups and the input in the UPLOAD heap, the GPU passed
+93 out of 100 times without any barrier.
+
+| Shader | GPU: FAIL | WARP: FAIL |
+|---|---|---|
+| Original (13 barriers) | 0/100 | 0/5 |
+| No barriers at all | 100/100 | 5/5 |
+| Without the initial barrier | 100/100 | 0/5 |
+| Without the barrier after reading | 100/100 | 5/5 |
+| Without the barrier after writing | 100/100 | 0/5 |
+| Without the last step (offset 32) | 100/100 | 5/5 |
+
+WARP does not detect every case, so its PASS alone is not enough.
+
+In `divergence.hlsl` the GPU gives FAIL 20/20 (and 0/100 unmodified) with each of these
+changes: removing any of the 6 barriers in the code, not predicating the sums of the branch,
+counting inactive lanes in the vote, not adding the low half of the ballot and skipping the
+early exit. WARP only detects 6 of the 10.
+
+With groups of 256 the same ten are detected plus three more: mixing waves in the ballot,
+mixing them in the sum and voting only with the first wave (WARP: 9 of 13). Leaving the loop
+per individual wave, which is undefined behavior because it leaves threads that never reach
+the barriers, was only tried on WARP and **it passes there**: the test does not detect it. It
+was not run on the GPU because it could hang.
+
+Nested loops add four changes: the inner loop ignoring the mask of the outer one, counting
+inactive lanes in its vote, skipping its early exit and skipping the count that follows. The
+GPU gives FAIL 20/20 in the 14 for groups of 64 and in the 17 for groups of 256. WARP detects
+10 of 14 and 13 of 17.
+
+In `floats.hlsl` the GPU gives FAIL 20/20 with eight changes: removing any of the 4 barriers
+in the code, computing the exclusive sum as inclusive minus own value, skipping the last
+step, comparing floats as integers without fixing the sign and truncating the fixed point.
+Groups of 256 add three (mixing waves in the sum, mixing them in the minimum and letting the
+exclusive sum cross waves). After making the group size a parameter they were repeated 10
+times: FAIL 10/10 in the 8 and in the 11. WARP: 5/8 and 8/11. Removing `precise` does not
+change the result with this version of DXC and of the driver.
+
+In `float_divergence.hlsl` the GPU gives FAIL 10/10 in 17 changes with groups of 64 and in 21
+with groups of 256, one of them intermittent (WARP: 12/17 and 16/21). Removing the barrier
+"any: tras leer" (after reading) does not give FAIL because it is redundant: between that
+read and the next clearing of `gsAny` there are always other barriers. Leaving the loop per
+individual wave was not tried here either.
+
+</details>
+
+<details>
+<summary><b>Reference values</b></summary>
+
+Computed on the CPU. The "physical" columns are what a 32-lane wave predicts, not a
+measurement.
+
+| gi | case 0: input | case 0: CPU | case 0: physical 32 | case 1: input | case 1: CPU | case 1: physical 32 |
+|---|---|---|---|---|---|---|
+| 0  | 1 | 0  | 0  | 13 | 0   | 0   |
+| 30 | 1 | 30 | 30 | 15 | 243 | 243 |
+| 31 | 1 | 31 | 31 | 14 | 258 | 258 |
+| 32 | 1 | 32 | **0** | 7 | 272 | **0** |
+| 33 | 1 | 33 | 1  | 14 | 279 | 7   |
+| 62 | 1 | 62 | 30 | 7  | 422 | 150 |
+| 63 | 1 | 63 | 31 | 10 | 429 | 157 |
+
+On a GPU with 32-lane waves, the expected outcome is: physical path consistent with its waves
+but different from the logical sum (it restarts at gi = 32), logical path PASS and native
+comparison OMITIDA (skipped) if the wave range is [32, 32].
+
+</details>
+
+<details>
+<summary><b>Project layout</b></summary>
+
+```
+wave64-prefix-test/
+├── CMakeLists.txt
+├── build.bat                     builds without CMake
+├── assets/                       charts for the READMEs (charts.py generates them)
+├── src/main.cpp                  D3D12 host in C++17
+├── tests/controls.py             sensitivity controls
+└── shaders/
+    ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers
+    ├── divergence.hlsl           wave operations inside branches and loops
+    ├── common.hlsli              shared data, masks and group size
+    ├── floats.hlsl               sum, minimum and maximum of floats
+    ├── float_divergence.hlsl     the same inside branches and loops
+    └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
+                                  path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
+```
+
+</details>
