@@ -1383,9 +1383,10 @@ size_t PrintDebugMessages(ID3D12Device* device) {
 #include "streaming.h"
 #include "bc.h"
 #include "filter.h"
+#include "emulate.h"
 
 void PrintUsage() {
-    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter]\n");
+    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]\n");
 }
 
 // ------------------------------------------------------------------- main
@@ -1397,6 +1398,7 @@ int Run(int argc, char** argv) {
     bool stream = false;
     bool bc = false;
     bool filter = false;
+    bool emulate = false;
     fs::path shaderDir, diskDir;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -1407,6 +1409,7 @@ int Run(int argc, char** argv) {
         else if (a == "--stream")                  stream = true;
         else if (a == "--bc")                      bc = true;
         else if (a == "--filter")                  filter = true;
+        else if (a == "--emulate")                 emulate = true;
         else if (a == "--disk" && i + 1 < argc)    diskDir = argv[++i];
         else if (a == "--help" || a == "-h") { PrintUsage(); return kExitPass; }
         else { PrintUsage(); return kExitSetupError; }
@@ -1465,11 +1468,12 @@ int Run(int argc, char** argv) {
         return kExitSetupError;
     }
     UploadInput(g, input);
-    if (stream || bc || filter || !diskDir.empty()) {
+    if (stream || bc || filter || emulate || !diskDir.empty()) {
         size_t bad = stream ? RunStreaming(g, shaderDir, input) : 0;
         if (!diskDir.empty()) bad += RunDisk(g, shaderDir, diskDir);
         if (bc) bad += RunBc(g, shaderDir);
         if (filter) bad += RunFilter(g, shaderDir);
+        if (emulate) bad += RunEmulate(g, shaderDir);
         const size_t errors = debug ? PrintDebugMessages(g.device.Get()) : 0;
         debugDump.device = nullptr;
         return bad > 0 ? kExitLogicalFail : errors > 0 ? kExitSetupError : kExitPass;

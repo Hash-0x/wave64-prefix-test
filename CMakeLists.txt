@@ -109,6 +109,11 @@ add_cs_shader(stream_read shaders/stream_read.hlsl cs_6_0)
 # Texturas BC y filtrado (H3).
 add_cs_shader(bc_read shaders/bc_read.hlsl cs_6_0)
 add_cs_shader(filter  shaders/filter.hlsl  cs_6_0)
+add_cs_shader(emulate_hw shaders/emulate.hlsl cs_6_0)
+add_cs_shader(emulate_filter shaders/emulate.hlsl cs_6_0 -D FILTER=1)
+add_cs_shader(emulate_nvidia shaders/emulate.hlsl cs_6_0 -D DECODE=1)
+add_cs_shader(emulate_amd shaders/emulate.hlsl cs_6_0 -D DECODE=2)
+add_cs_shader(emulate_empty shaders/emulate.hlsl cs_6_0 -D EMPTY=1)
 # Ruta 1 (diagnóstico): WavePrefixSum con la onda física por defecto.
 add_cs_shader(prefix_wave_default  shaders/prefix_wave.hlsl      cs_6_0)
 # Ruta 3 (opcional): [WaveSize(64)] nativo, requiere Shader Model 6.6.

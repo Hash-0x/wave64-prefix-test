@@ -93,7 +93,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 |:--|:--|:--|
 | **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
 | **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
-| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both |
+| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both; imitating BC1 and the filter in the shader costs up to x8.8 |
 
 ## What is left
 
@@ -106,7 +106,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** H3, cost of decoding and filtering in the shader
+- [ ] **Next:** H1, H2 and H3 in the same frame
 
 </td>
 <td>
@@ -159,7 +159,7 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 <summary><b>Options and exit codes</b></summary>
 
 ```
-wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter]
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
@@ -169,6 +169,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
                 temporary file in DIR; under 2 minutes on an NVMe drive
   --bc          instead of the tests, compares BC textures with the CPU (H3)
   --filter      instead of the tests, compares filtering with the CPU (H3)
+  --emulate     instead of the tests, measures the cost of imitating another GPU (H3)
 ```
 
 | Code | Meaning |
@@ -192,7 +193,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 55 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 60 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -533,6 +534,38 @@ adapters. Another 17 in the RTX model, such as changing a rounding or a bit, all
 > filtering, automatic LOD, filtered BC textures and how AMD filters were not looked at. The model is
 > empirical, from this RTX.
 
+**Cost of imitating another GPU.** If AMD's BC1 is needed bit by bit, the RTX hardware is no use.
+`--emulate` measures the ways out: decoding and filtering in the shader, or decoding to RGBA8 on load,
+which takes 8 times the memory. It runs 1024 x 1024 threads with 16 bilinear samples each, from a BC1
+texture, with consecutive or random coordinates. Milliseconds, p50 of three runs on the RTX:
+
+| Variant | Equal to the CPU, RTX | Equal to the CPU, WARP | 2048², consecutive | 2048², random | 8192², consecutive | 8192², random |
+|---|---|---|---|---|---|---|
+| Coordinates only | — | — | 0.015–0.018 | 0.035–0.041 | 0.016–0.017 | 0.036–0.039 |
+| Hardware, BC1 | 100% | 21–26% | 0.044–0.049 | 0.437–0.440 | 0.044 | 0.459 |
+| Hardware, RGBA8 with AMD's BC1 | 100% | 22–27% | 0.045–0.046 | 0.583–0.587 | 0.045 | **4.66** |
+| Filter in the shader | 100% | 67% | 0.120–0.122 | 0.452–0.529 | 0.119 | 0.467–0.554 |
+| BC1 and filter in the shader, NVIDIA | 100% | **100%** | 0.372–0.374 | 0.443–0.534 | 0.374–0.375 | 0.457–0.566 |
+| BC1 and filter in the shader, AMD | 100% | **100%** | 0.386–0.388 | 0.508–0.514 | 0.387–0.388 | 0.542–0.545 |
+
+- **It can be imitated exactly:** the shader gives the same as the CPU on both adapters and, with the
+  NVIDIA formula, the same as the RTX hardware. On WARP the hardware does not, because it filters
+  differently.
+- **With consecutive coordinates it costs x7.9–8.8:** 1000 million samples go from 2.6–2.9 ms to 23 ms.
+  Filtering in the shader without decoding, x2.4–2.8.
+- **With random ones, memory rules:** imitating it costs x1.3 at most. Decoding to RGBA8 is free if the
+  texture fits in the GPU cache; if it does not (8192², 256 MB), x10.
+- **A detail of the filter:** in textures larger than 4096, the RTX truncates the coordinate to 1/256
+  of a texel instead of rounding it (checked by hand up to 16384).
+
+Out of 16 deliberate errors in the shader, all 16 give FAIL on both adapters. Ten runs on the GPU and
+three on WARP give the same results, with 0 debug layer errors and 0 warnings.
+
+> [!NOTE]
+> The shader is not optimized: it reads one block per texel. There is only bilinear BC1, with the RTX
+> filter, because AMD's is not public. Random measurements vary between runs, and the step of decoding
+> on load is not measured.
+
 ## What a PASS proves
 
 That, on that adapter and with that driver, D3D12 reproduces **bit for bit** the semantics of
@@ -747,6 +780,7 @@ wave64-prefix-test/
 ├── src/disk.h                    temporary file read without the Windows cache
 ├── src/bc.h                      BC textures against the CPU (--bc)
 ├── src/filter.h                  filtering against the CPU (--filter)
+├── src/emulate.h                 cost of imitating another GPU (--emulate)
 ├── tests/controls.py             sensitivity controls
 └── shaders/
     ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers
@@ -758,6 +792,7 @@ wave64-prefix-test/
     ├── stream_read.hlsl          H2 texture reads
     ├── bc_read.hlsl              H3 BC texture reads
     ├── filter.hlsl               H3 texture filtering
+    ├── emulate.hlsl              BC1 and filter in the shader, H3
     └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
                                   path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
 ```

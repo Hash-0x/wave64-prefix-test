@@ -61,5 +61,10 @@ dxc -T cs_6_2 -E main -HV 2021 -enable-16bit-types -D HALF=1 -D DIVERGENT=1 -D N
 dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\stream_read.cso" "%SRC%\shaders\stream_read.hlsl" || exit /b 1
 dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\bc_read.cso" "%SRC%\shaders\bc_read.hlsl" || exit /b 1
 dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\filter.cso" "%SRC%\shaders\filter.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\emulate_hw.cso" "%SRC%\shaders\emulate.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D FILTER=1 -Fo "%OUT%\shaders\emulate_filter.cso" "%SRC%\shaders\emulate.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D DECODE=1 -Fo "%OUT%\shaders\emulate_nvidia.cso" "%SRC%\shaders\emulate.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D DECODE=2 -Fo "%OUT%\shaders\emulate_amd.cso" "%SRC%\shaders\emulate.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D EMPTY=1 -Fo "%OUT%\shaders\emulate_empty.cso" "%SRC%\shaders\emulate.hlsl" || exit /b 1
 cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\main.cpp" /Fo:"%OUT%\\" /Fe:"%OUT%\wave64_prefix_test.exe" /link d3d12.lib dxgi.lib || exit /b 1
 echo BUILD OK

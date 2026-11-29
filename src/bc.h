@@ -399,9 +399,11 @@ std::vector<uint8_t> MakeBlocks(const BcFormat& f) {
     return data;
 }
 
-// Sube una textura (cada mip, con las filas seguidas), ejecuta el shader y devuelve sus float4.
+// Sube una textura (cada mip, con las filas seguidas), ejecuta el shader y devuelve sus float4. Con
+// ms, lo repite 512 veces y guarda los milisegundos de la segunda mitad, con la GPU ya despierta.
 std::vector<float> ReadOnGpu(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineState* pso, DXGI_FORMAT format, UINT side,
-                             const std::vector<std::vector<uint8_t>>& mips, UINT groups) {
+                             const std::vector<std::vector<uint8_t>>& mips, UINT groups, UINT constant = 0,
+                             std::vector<double>* ms = nullptr) {
     ID3D12Device* dev = g.device.Get();
     const UINT count = static_cast<UINT>(mips.size());
     D3D12_HEAP_PROPERTIES hp{};
@@ -464,26 +466,66 @@ std::vector<float> ReadOnGpu(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineSt
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     b.Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     list->ResourceBarrier(1, &b);
-    ID3D12DescriptorHeap* heaps[] = {descriptors.Get()};
-    list->SetDescriptorHeaps(1, heaps);
-    list->SetComputeRootSignature(root);
-    list->SetComputeRootUnorderedAccessView(0, output->GetGPUVirtualAddress());
-    list->SetComputeRootDescriptorTable(2, descriptors->GetGPUDescriptorHandleForHeapStart());
+    auto setState = [&] {
+        ID3D12DescriptorHeap* heaps[] = {descriptors.Get()};
+        list->SetDescriptorHeaps(1, heaps);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRootUnorderedAccessView(0, output->GetGPUVirtualAddress());
+        list->SetComputeRoot32BitConstant(1, constant, 0);
+        list->SetComputeRootDescriptorTable(2, descriptors->GetGPUDescriptorHandleForHeapStart());
+    };
+    auto submit = [&] {
+        Check(list->Close(), "ID3D12GraphicsCommandList::Close");
+        ID3D12CommandList* lists[] = {list};
+        g.queue->ExecuteCommandLists(1, lists);
+        WaitForGpu(g);
+    };
+    setState();
+    constexpr UINT kReps = 512, kSkip = 256, kPerSubmit = 8;
+    ComPtr<ID3D12QueryHeap> heap;
+    ComPtr<ID3D12Resource> stamps;
+    if (ms) {
+        D3D12_QUERY_HEAP_DESC qh{};
+        qh.Type  = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+        qh.Count = 2 * kReps;
+        Check(dev->CreateQueryHeap(&qh, IID_PPV_ARGS(&heap)), "CreateQueryHeap");
+        stamps = CreateBuffer(dev, 2 * kReps * sizeof(UINT64), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_RESOURCE_BARRIER uav{};
+        uav.Type          = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        uav.UAV.pResource = output.Get();
+        for (UINT i = 0; i < kReps; ++i) {
+            list->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * i);
+            list->Dispatch(groups, groups, 1);
+            list->ResourceBarrier(1, &uav);
+            list->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * i + 1);
+            if (i + 1 == kReps) list->ResolveQueryData(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2 * kReps, stamps.Get(), 0);
+            if ((i + 1) % kPerSubmit != 0) continue;
+            submit();  // envíos cortos: Windows reinicia la GPU si uno dura más de 2 segundos
+            Check(g.allocator->Reset(), "ID3D12CommandAllocator::Reset");
+            Check(list->Reset(g.allocator.Get(), pso), "ID3D12GraphicsCommandList::Reset");
+            setState();
+        }
+    }
     list->Dispatch(groups, groups, 1);
     b.Transition.pResource   = output.Get();
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
     list->ResourceBarrier(1, &b);
     list->CopyResource(readback.Get(), output.Get());
-    Check(list->Close(), "ID3D12GraphicsCommandList::Close");
-    ID3D12CommandList* lists[] = {list};
-    g.queue->ExecuteCommandLists(1, lists);
-    WaitForGpu(g);
+    submit();
 
     std::vector<float> result(static_cast<size_t>(bytes / 4));
     Check(readback->Map(0, nullptr, reinterpret_cast<void**>(&p)), "Map (resultado)");
     std::memcpy(result.data(), p, static_cast<size_t>(bytes));
     readback->Unmap(0, &noRead);
+    if (ms) {
+        UINT64 freq = 0;
+        Check(g.queue->GetTimestampFrequency(&freq), "GetTimestampFrequency");
+        const UINT64* t = nullptr;
+        Check(stamps->Map(0, nullptr, reinterpret_cast<void**>(const_cast<UINT64**>(&t))), "Map (timestamps)");
+        for (UINT i = kSkip; i < kReps; ++i) ms->push_back(static_cast<double>(t[2 * i + 1] - t[2 * i]) * 1e3 / static_cast<double>(freq));
+        stamps->Unmap(0, &noRead);
+    }
     return result;
 }
 
