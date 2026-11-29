@@ -109,6 +109,8 @@ add_cs_shader(stream_read shaders/stream_read.hlsl cs_6_0)
 # Texturas BC y filtrado (H3).
 add_cs_shader(bc_read shaders/bc_read.hlsl cs_6_0)
 add_cs_shader(filter  shaders/filter.hlsl  cs_6_0)
+add_cs_shader(raster_vs shaders/raster.hlsl vs_6_0 -D VERTEX=1)
+add_cs_shader(raster_ps shaders/raster.hlsl ps_6_0)
 add_cs_shader(lod_grad shaders/lod.hlsl cs_6_0)
 add_cs_shader(lod_auto shaders/lod.hlsl cs_6_6 -D AUTO=1)
 add_cs_shader(emulate_hw shaders/emulate.hlsl cs_6_0)

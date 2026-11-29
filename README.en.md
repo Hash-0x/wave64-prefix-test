@@ -26,6 +26,7 @@
   <a href="#h2-memory-and-streaming">H2</a> ·
   <a href="#h3-textures">H3</a> ·
   <a href="#all-three-together">All three together</a> ·
+  <a href="#image-conformance">Image</a> ·
   <a href="#what-a-pass-proves">What a PASS proves</a> ·
   <a href="#details">Details</a>
 </p>
@@ -107,7 +108,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** image conformance, rasterize a scene and compare it
+- [ ] **Next:** image conformance, blending, depth and output formats
 
 </td>
 <td>
@@ -160,7 +161,7 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
-                       [--frame] [--lod]
+                       [--frame] [--lod] [--raster]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
@@ -173,6 +174,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --emulate     instead of the tests, measures the cost of imitating another GPU (H3)
   --frame       instead of the tests, measures H1, H2 and H3 in one frame; about 2 minutes
   --lod         instead of the tests, compares LOD and anisotropy with the CPU (H3)
+  --raster      instead of the tests, compares rasterization with the CPU
 ```
 
 | Code | Meaning |
@@ -196,7 +198,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 63 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 65 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -665,6 +667,38 @@ of seven deliberate errors, all seven give FAIL.
 > How much of each there is in a real frame is unknown: this is synthetic and compute only. The waves
 > are a middle case (divergence in groups of 64) and streaming comes from memory, not from disk. It was not run on WARP.
 
+## Image conformance
+
+**Rasterization.** `--raster` draws triangles without a render target: the pixel shader writes into a
+buffer which triangle it got, its covered samples, the interpolated values and the derivatives. The CPU
+repeats the math with integers. It is 8 images of 1024 x 1024 per row, about 3 seconds:
+
+| Case | Pixels drawn | Wrong, RTX | Wrong, WARP | Max interpolation error, RTX | WARP |
+|---|---|---|---|---|---|
+| Random triangles | 645,335 | **0** | **0** | 2.1e-5 | 2.0e-3 |
+| Mesh of 8192 triangles | 8,388,608 | **0** | **0** | 1.9e-6 | 9.7e-5 |
+| Vertices at 1/1024 of a pixel | 645,361 | **0** | **0** | 1.3e-5 | 1.6e-3 |
+| 4 samples per pixel | 782,929 | **0** | **0** | — | — |
+| 8 samples per pixel | 823,285 | **0** | **0** | — | — |
+
+- **Which pixels are drawn is exact:** top-left rule, vertices at 1/256 of a pixel and standard sample
+  positions. There is nothing to imitate here, as long as the other GPU follows the same rules.
+- **The mesh has no gaps or overlaps:** each pixel is drawn exactly once.
+- **Vertices are rounded to even on ties** on both adapters: 0 wrong pixels, versus 178 rounding up and
+  496 truncating.
+- **Interpolation is neither exact nor equal:** the values are approximate. The RTX stays at 2e-5 and
+  WARP at 2e-3, both in random triangles, which include some very thin ones.
+
+**What gives PASS:** not a single wrong pixel and interpolation (with and without perspective, z, w and
+derivatives) within 1/256, a margin of our own. Both pass: 50 identical runs on the GPU and 3 on WARP,
+with 0 debug layer errors and 0 warnings. Out of 22 deliberate errors (16 in the reference and 6 in the
+shaders), all 22 give FAIL on both.
+
+> [!NOTE]
+> Only triangles inside the screen: no clipping, lines, conservative rasterization or the 16 samples.
+> Blending, the depth test and output formats are not looked at. What AMD does when interpolating, or
+> whether it rounds vertices the same way, is unknown.
+
 ## What a PASS proves
 
 That, on that adapter and with that driver, D3D12 reproduces **bit for bit** the semantics of
@@ -883,6 +917,7 @@ wave64-prefix-test/
 ├── src/transcode.h               from BC1 to BC7 with AMD's weights
 ├── src/frame.h                   all three hypotheses together (--frame)
 ├── src/lod.h                     LOD and anisotropy against the CPU (--lod)
+├── src/raster.h                  rasterization against the CPU (--raster)
 ├── tests/controls.py             sensitivity controls
 └── shaders/
     ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers
@@ -895,6 +930,7 @@ wave64-prefix-test/
     ├── bc_read.hlsl              H3 BC texture reads
     ├── filter.hlsl               H3 texture filtering
     ├── lod.hlsl                  H3 LOD and anisotropy
+    ├── raster.hlsl               vertex and pixel shader for --raster
     ├── emulate.hlsl              BC1 and filter in the shader, H3
     └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
                                   path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
