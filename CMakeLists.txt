@@ -10,10 +10,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # --- DirectX Shader Compiler -------------------------------------------------
-# Orden de búsqueda: -DDXC_EXECUTABLE=..., variable de entorno DXC_DIR,
-# y el bin x64 del Windows SDK que configura la Developer PowerShell.
+# Orden de búsqueda: -DDXC_EXECUTABLE=..., variable de entorno DXC_DIR, el SDK que
+# configura la Developer PowerShell y el que elige el generador de Visual Studio.
+set(PF86 "ProgramFiles(x86)")
 find_program(DXC_EXECUTABLE dxc
   HINTS "$ENV{DXC_DIR}" "$ENV{WindowsSdkVerBinPath}x64"
+        "$ENV{${PF86}}/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
   DOC "Ruta a dxc.exe (DirectX Shader Compiler)")
 if(NOT DXC_EXECUTABLE)
   message(FATAL_ERROR

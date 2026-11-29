@@ -105,8 +105,7 @@ Nada más: lo que queda necesita otra GPU, instalar algo o empezar un bloque nue
 <td>
 
 - [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
-- [ ] **Siguiente:** probar el `CMakeLists.txt`<br><sub>instalar CMake</sub>
-- [ ] Capa de depuración de D3D12<br><sub>instalar Graphics Tools</sub>
+- [ ] **Siguiente:** capa de depuración de D3D12<br><sub>instalar Graphics Tools</sub>
 - [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
 
 </td>
@@ -179,30 +178,20 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
 </details>
 
 <details>
-<summary><b>Compilar con CMake (sin probar todavía)</b></summary>
+<summary><b>Compilar con CMake</b></summary>
+
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 52 shaders salen idénticos
+byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
-# 1. Cargar el entorno x64 de Build Tools en la sesión actual
-& "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-
-# 2. Comprobar herramientas
-cmake --version
-where.exe dxc
-
-# 3. Configurar, compilar (C++ y shaders) y ejecutar
-cd C:\ruta\a\wave64-prefix-test
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 .\build\bin\wave64_prefix_test.exe
-"Código de salida: $LASTEXITCODE"
 ```
 
-Si `where.exe dxc` no encuentra nada, o quieres un DXC más reciente (release de
-GitHub `microsoft/DirectXShaderCompiler`, descomprimido por ejemplo en `C:\tools\dxc`):
-
-```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools\dxc\bin\x64\dxc.exe"
-```
+Si no encuentra `dxc.exe`, o quieres otra versión, añade al primer comando
+`-DDXC_EXECUTABLE="C:\ruta\dxc.exe"`. Evita carpetas bajo `AppData`: MSBuild no sigue ahí las
+dependencias y recompila todos los shaders cada vez.
 
 </details>
 

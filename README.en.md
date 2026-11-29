@@ -109,8 +109,7 @@ Nothing else: what remains needs another GPU, installing something or starting a
 <td>
 
 - [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
-- [ ] **Next:** try the `CMakeLists.txt`<br><sub>install CMake</sub>
-- [ ] D3D12 debug layer<br><sub>install Graphics Tools</sub>
+- [ ] **Next:** D3D12 debug layer<br><sub>install Graphics Tools</sub>
 - [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
 
 </td>
@@ -183,30 +182,20 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
 </details>
 
 <details>
-<summary><b>Building with CMake (not tested yet)</b></summary>
+<summary><b>Building with CMake</b></summary>
+
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 52 shaders come out byte for
+byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
-# 1. Load the x64 Build Tools environment into the current session
-& "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-
-# 2. Check the tools
-cmake --version
-where.exe dxc
-
-# 3. Configure, build (C++ and shaders) and run
-cd C:\path\to\wave64-prefix-test
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 .\build\bin\wave64_prefix_test.exe
-"Exit code: $LASTEXITCODE"
 ```
 
-If `where.exe dxc` finds nothing, or you want a newer DXC (a release from GitHub
-`microsoft/DirectXShaderCompiler`, unzipped for example into `C:\tools\dxc`):
-
-```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools\dxc\bin\x64\dxc.exe"
-```
+If it does not find `dxc.exe`, or you want another version, add
+`-DDXC_EXECUTABLE="C:\path\dxc.exe"` to the first command. Avoid folders under `AppData`:
+MSBuild does not track dependencies there and rebuilds every shader each time.
 
 </details>
 
