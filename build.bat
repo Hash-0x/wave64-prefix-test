@@ -1,0 +1,26 @@
+@echo off
+rem Compila shaders y programa en build\bin, sin CMake.
+setlocal
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -products * -latest -property installationPath`) do set "VS=%%i"
+call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+set "SRC=%~dp0."
+set "OUT=%~dp0build\bin"
+if not exist "%OUT%\shaders" mkdir "%OUT%\shaders"
+dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\prefix_logical64.cso" "%SRC%\shaders\prefix_logical64.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D NO_BARRIERS=1 -Fo "%OUT%\shaders\prefix_logical64_nobarrier.cso" "%SRC%\shaders\prefix_logical64.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\prefix_wave_default.cso" "%SRC%\shaders\prefix_wave.hlsl" || exit /b 1
+dxc -T cs_6_6 -E main -HV 2021 -D NATIVE_WAVE64=1 -Fo "%OUT%\shaders\prefix_wave_native64.cso" "%SRC%\shaders\prefix_wave.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\divergence_logical64.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\divergence_logical256.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D PHYSICAL=1 -Fo "%OUT%\shaders\divergence_wave.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D NESTED=1 -Fo "%OUT%\shaders\nested_logical64.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D NESTED=1 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\nested_logical256.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D NESTED=1 -D PHYSICAL=1 -Fo "%OUT%\shaders\nested_wave.cso" "%SRC%\shaders\divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\float_logical64.cso" "%SRC%\shaders\floats.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D PHYSICAL=1 -Fo "%OUT%\shaders\float_wave.cso" "%SRC%\shaders\floats.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\float_divergence_logical64.cso" "%SRC%\shaders\float_divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D PHYSICAL=1 -Fo "%OUT%\shaders\float_divergence_wave.cso" "%SRC%\shaders\float_divergence.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\float_logical256.cso" "%SRC%\shaders\floats.hlsl" || exit /b 1
+dxc -T cs_6_0 -E main -HV 2021 -D GROUP_SIZE=256 -Fo "%OUT%\shaders\float_divergence_logical256.cso" "%SRC%\shaders\float_divergence.hlsl" || exit /b 1
+cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\main.cpp" /Fo:"%OUT%\\" /Fe:"%OUT%\wave64_prefix_test.exe" /link d3d12.lib dxgi.lib || exit /b 1
+echo BUILD OK

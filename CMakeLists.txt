@@ -1,0 +1,81 @@
+cmake_minimum_required(VERSION 3.20)
+project(Wave64PrefixTest LANGUAGES CXX)
+
+if(NOT WIN32)
+  message(FATAL_ERROR "Este proyecto solo compila en Windows (Direct3D 12).")
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# --- DirectX Shader Compiler -------------------------------------------------
+# Orden de búsqueda: -DDXC_EXECUTABLE=..., variable de entorno DXC_DIR,
+# y el bin x64 del Windows SDK que configura la Developer PowerShell.
+find_program(DXC_EXECUTABLE dxc
+  HINTS "$ENV{DXC_DIR}" "$ENV{WindowsSdkVerBinPath}x64"
+  DOC "Ruta a dxc.exe (DirectX Shader Compiler)")
+if(NOT DXC_EXECUTABLE)
+  message(FATAL_ERROR
+    "No se encontró dxc.exe. Abre la Developer PowerShell de Visual Studio "
+    "o pasa -DDXC_EXECUTABLE=C:/ruta/a/dxc.exe")
+endif()
+message(STATUS "DXC: ${DXC_EXECUTABLE}")
+
+# El ejecutable y los shaders van a build/bin (sin subcarpeta Release/Debug:
+# la expresión $<0:> evita que el generador de Visual Studio la añada).
+set(OUT_DIR    "${CMAKE_BINARY_DIR}/bin")
+set(SHADER_OUT "${OUT_DIR}/shaders")
+set(SHADER_OUTPUTS "")
+
+function(add_cs_shader NAME SRC PROFILE)
+  set(OUT "${SHADER_OUT}/${NAME}.cso")
+  add_custom_command(
+    OUTPUT  "${OUT}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${SHADER_OUT}"
+    COMMAND "${DXC_EXECUTABLE}" -T ${PROFILE} -E main -HV 2021 ${ARGN}
+            -Fo "${OUT}" "${CMAKE_CURRENT_SOURCE_DIR}/${SRC}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli"
+    COMMENT "DXC ${PROFILE}: ${SRC} -> ${NAME}.cso"
+    VERBATIM)
+  set(SHADER_OUTPUTS ${SHADER_OUTPUTS} "${OUT}" PARENT_SCOPE)
+endfunction()
+
+# Ruta 2 (principal): 64 hilos lógicos con groupshared y barreras.
+add_cs_shader(prefix_logical64     shaders/prefix_logical64.hlsl cs_6_0)
+# Línea base de --bench: la misma ruta sin barreras (resultado incorrecto a propósito).
+add_cs_shader(prefix_logical64_nobarrier shaders/prefix_logical64.hlsl cs_6_0 -D NO_BARRIERS=1)
+# Divergencia: operaciones de onda dentro de ramas y bucles.
+add_cs_shader(divergence_logical64 shaders/divergence.hlsl cs_6_0)
+add_cs_shader(divergence_logical256 shaders/divergence.hlsl cs_6_0 -D GROUP_SIZE=256)
+add_cs_shader(divergence_wave      shaders/divergence.hlsl cs_6_0 -D PHYSICAL=1)
+# Bucles anidados.
+add_cs_shader(nested_logical64  shaders/divergence.hlsl cs_6_0 -D NESTED=1)
+add_cs_shader(nested_logical256 shaders/divergence.hlsl cs_6_0 -D NESTED=1 -D GROUP_SIZE=256)
+add_cs_shader(nested_wave       shaders/divergence.hlsl cs_6_0 -D NESTED=1 -D PHYSICAL=1)
+# Floats.
+add_cs_shader(float_logical64 shaders/floats.hlsl cs_6_0)
+add_cs_shader(float_logical256 shaders/floats.hlsl cs_6_0 -D GROUP_SIZE=256)
+add_cs_shader(float_wave      shaders/floats.hlsl cs_6_0 -D PHYSICAL=1)
+# Floats con divergencia.
+add_cs_shader(float_divergence_logical64 shaders/float_divergence.hlsl cs_6_0)
+add_cs_shader(float_divergence_logical256 shaders/float_divergence.hlsl cs_6_0 -D GROUP_SIZE=256)
+add_cs_shader(float_divergence_wave      shaders/float_divergence.hlsl cs_6_0 -D PHYSICAL=1)
+# Ruta 1 (diagnóstico): WavePrefixSum con la onda física por defecto.
+add_cs_shader(prefix_wave_default  shaders/prefix_wave.hlsl      cs_6_0)
+# Ruta 3 (opcional): [WaveSize(64)] nativo, requiere Shader Model 6.6.
+add_cs_shader(prefix_wave_native64 shaders/prefix_wave.hlsl      cs_6_6 -D NATIVE_WAVE64=1)
+
+add_custom_target(shaders ALL DEPENDS ${SHADER_OUTPUTS})
+
+# --- Ejecutable --------------------------------------------------------------
+add_executable(wave64_prefix_test src/main.cpp)
+add_dependencies(wave64_prefix_test shaders)
+target_compile_definitions(wave64_prefix_test PRIVATE
+  UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+  target_compile_options(wave64_prefix_test PRIVATE /W4 /permissive- /utf-8)
+endif()
+target_link_libraries(wave64_prefix_test PRIVATE d3d12 dxgi)
+set_target_properties(wave64_prefix_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${OUT_DIR}$<0:>")
