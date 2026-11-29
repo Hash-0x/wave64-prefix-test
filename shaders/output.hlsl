@@ -2,7 +2,7 @@
 //
 // Escribe en cada píxel un color y una profundidad conocidos, para comparar la mezcla, la prueba de
 // profundidad y los formatos de salida. Solo lo usa --output. Con -D VERTEX=1 es el vertex shader; con
-// -D DEPTH=1, el pixel shader también escribe la profundidad.
+// -D DEPTH=1, el pixel shader también escribe la profundidad; con -D RESOLVE=1, un color por muestra.
 
 cbuffer Constants : register(b0)
 {
@@ -32,6 +32,18 @@ struct Out
 #endif
 };
 
+#if RESOLVE
+// Valores que se guardan exactos: códigos de 8 bits (kind 0), los mismos en lineal (1) o múltiplos de 1/1024 (2).
+float4 main(float4 pos : SV_Position, uint index : SV_SampleIndex) : SV_Target
+{
+    const uint  n = uint(pos.y) * SIDE + uint(pos.x), kind = (gFlags >> 8) & 3;
+    const uint4 h = uint4(Hash(n * 64 + index * 4), Hash(n * 64 + index * 4 + 1), Hash(n * 64 + index * 4 + 2), Hash(n * 64 + index * 4 + 3));
+    if (kind == 2) return float4(h & 1023) / 1024;
+    const float4 v = float4(h & 255) / 255;
+    if (kind == 0) return v;
+    return float4(select(v.rgb <= 0.04045, v.rgb / 12.92, pow((v.rgb + 0.055) / 1.055, 2.4)), v.a);
+}
+#else
 // Enteros y potencias de dos, para que la CPU use exactamente los mismos valores.
 Out main(float4 pos : SV_Position)
 {
@@ -50,4 +62,5 @@ Out main(float4 pos : SV_Position)
 #endif
     return o;
 }
+#endif
 #endif

@@ -108,7 +108,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** image conformance, clipping, lines and MSAA resolve
+- [ ] **Next:** model RTX blending bit by bit
 
 </td>
 <td>
@@ -200,7 +200,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 68 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 69 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -673,32 +673,37 @@ of seven deliberate errors, all seven give FAIL.
 
 **Rasterization.** `--raster` draws triangles without a render target: the pixel shader writes into a
 buffer which triangle it got, its covered samples, the interpolated values and the derivatives. The CPU
-repeats the math with integers. It is 8 images of 1024 x 1024 per row, about 3 seconds:
+repeats the math with integers. It is 8 images of 1024 x 1024 per row (2 for clipping), about 10 seconds:
 
 | Case | Pixels drawn | Wrong, RTX | Wrong, WARP | Max interpolation error, RTX | WARP |
 |---|---|---|---|---|---|
 | Random triangles | 645,335 | **0** | **0** | 2.1e-5 | 2.0e-3 |
 | Mesh of 8192 triangles | 8,388,608 | **0** | **0** | 1.9e-6 | 9.7e-5 |
 | Vertices at 1/1024 of a pixel | 645,361 | **0** | **0** | 1.3e-5 | 1.6e-3 |
+| Huge triangles, from -4096 to 4096 pixels | 8,388,608 | **0** | 135, all next to an edge | — | — |
+| Clipping by z and behind the camera | 2,097,152 | 56, all next to an edge | 70, all next to an edge | — | — |
+| Lines, without the ends | 97,506 columns | **0** | **0** | — | — |
 | 4 samples per pixel | 782,929 | **0** | **0** | — | — |
 | 8 samples per pixel | 823,285 | **0** | **0** | — | — |
 
 - **Which pixels are drawn is exact:** top-left rule, vertices at 1/256 of a pixel and standard sample
   positions. There is nothing to imitate here, as long as the other GPU follows the same rules.
+- **Clipping moves the edges a little:** surely because cutting a triangle creates new vertices that are
+  rounded again. All the different pixels are within 1/32 of a pixel of an edge. With huge triangles, the
+  RTX comes out exact, as if it did not clip, and WARP does not.
 - **The mesh has no gaps or overlaps:** each pixel is drawn exactly once.
 - **Vertices are rounded to even on ties** on both adapters, like the reference in the specification: 0
   wrong pixels, versus 178 rounding up and 496 truncating.
 - **Interpolation is neither exact nor equal:** the values are approximate. The RTX stays at 2e-5 and
   WARP at 2e-3, both in random triangles, which include some very thin ones.
 
-**What gives PASS:** not a single wrong pixel and interpolation (with and without perspective, z, w and
-derivatives) within 1/256, a margin of our own. Both pass: 50 identical runs on the GPU and 3 on WARP,
-with 0 debug layer errors and 0 warnings. Out of 22 deliberate errors (16 in the reference and 6 in the
-shaders), all 22 give FAIL on both.
+**What gives PASS:** not a single wrong pixel (in the huge ones and clipping, none more than 1/32 from an
+edge) and interpolation (with and without perspective, z, w and derivatives) within 1/256, margins of our
+own. Both pass: 20 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out
+of 35 deliberate errors (26 in the reference or the program and 9 in the shaders), all 35 give FAIL on both.
 
 > [!NOTE]
-> Only triangles inside the screen: no clipping, lines, conservative rasterization or the 16 samples.
-> What AMD does when interpolating, or whether it rounds vertices the same way, is unknown.
+> No conservative rasterization, the 16 samples, the ends of the lines or custom clip planes. What AMD does when interpolating, or whether it rounds vertices the same way, is unknown.
 
 **Output.** `--output` writes known colors and depths and compares what ends up stored, blending and the
 depth test, with 262,144 pixels per row. The [D3D11 specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm) allows 0.6 steps when
@@ -724,6 +729,14 @@ Maximum steps from the ideal:
 | RGBA8 SRGB, in linear 1/255 | 1.29–3.15 | 3.15 | 3.48 | 1.13–1.15 |
 | RGBA16 FLOAT, of the largest operand | 0.97–1.47 | 2.25 | 1.45 | 0.97–1.00 |
 
+| MSAA resolve: maximum steps | RTX, 4 samples | RTX, 8 samples | WARP, 4 | WARP, 8 |
+|---|---|---|---|---|
+| RGBA8 UNORM | 0.50 | 0.50 | 0.50 | 0.50 |
+| RGBA8 SRGB | 1.77 | 1.40 | 0.76 | 0.58 |
+| RGBA16 FLOAT, of 1/1024 | 0.25 | 0.25 | 0.25 | 0.38 |
+
+- **MSAA resolve is the rounded mean:** in RGBA8, exact except for which way ties go. In sRGB both average in
+  linear space, and the RTX is up to 1.77 steps away.
 - **The RTX meets the specification everywhere, using up the margin:** it rounds 1/16 of a step before or
   after the ideal. So 2.8% of the values of an RGBA8 ramp do not come out the same as on WARP.
 - **Blending shows more:** with alpha in RGBA8, 84.1% of the RTX results are the ideal ones, and in sRGB
@@ -732,13 +745,13 @@ Maximum steps from the ideal:
 - **The depth test is exact on both** with the values already converted: 0 wrong pixels with `<`, `<=`,
   `=` and `>`, even though the second pass is extremely close to the first.
 
-**What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth
-and blending within 4 steps, the latter a margin of our own. The RTX passes all 39 rows and WARP, 35. It
-is 100 identical runs on the GPU and 3 on WARP, with 0 debug layer errors and 0 warnings. Out of 23
-deliberate errors 22 are detected; the other one only changes an informative column.
+**What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth,
+blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 45 rows and WARP, 41. It
+is 20 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 29
+deliberate errors 28 are detected; the other one only changes an informative column.
 
 > [!NOTE]
-> Stencil, dithering, blending with several outputs or logic, and MSAA resolve are not looked at. How AMD
+> Stencil, dithering, and blending with several outputs or logic are not looked at. How AMD
 > rounds is unknown, and RTX blending is not modeled bit by bit.
 
 ## What a PASS proves

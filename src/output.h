@@ -5,6 +5,7 @@
 constexpr UINT kOutputSide   = 512;  // igual en output.hlsl
 constexpr UINT kOutputPixels = kOutputSide * kOutputSide;
 constexpr double kConvertMargin = 0.6;  // pasos que la especificación de D3D11 admite al pasar a enteros (0.5 es lo ideal)
+constexpr double kResolveMargin = 2;    // pasos al resolver MSAA, un margen propio
 constexpr double kBlendMargin   = 4;    // pasos al mezclar, un margen propio: del formato o, con flotantes, del mayor operando
 
 struct OutputFormat {
@@ -232,14 +233,91 @@ OutputImages RunOutputPasses(Gpu& g, ID3D12RootSignature* root, const OutputForm
     return out;
 }
 
+// Dibuja con varias muestras, las resuelve y devuelve la imagen.
+std::vector<uint8_t> RunResolve(Gpu& g, ID3D12RootSignature* root, ID3D12PipelineState* pso, const OutputFormat& f, UINT samples, UINT flags) {
+    ID3D12Device* dev = g.device.Get();
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type             = D3D12_HEAP_TYPE_DEFAULT;
+    hp.CreationNodeMask = 1;
+    hp.VisibleNodeMask  = 1;
+    D3D12_RESOURCE_DESC td{};
+    td.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    td.Width            = kOutputSide;
+    td.Height           = kOutputSide;
+    td.DepthOrArraySize = 1;
+    td.MipLevels        = 1;
+    td.Format           = f.format;
+    td.SampleDesc.Count = samples;
+    td.Flags            = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    ComPtr<ID3D12Resource> many, one;
+    Check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, IID_PPV_ARGS(&many)), "CreateCommittedResource (MSAA)");
+    td.SampleDesc.Count = 1;
+    td.Flags            = D3D12_RESOURCE_FLAG_NONE;
+    Check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RESOLVE_DEST, nullptr, IID_PPV_ARGS(&one)), "CreateCommittedResource (resuelta)");
+    D3D12_DESCRIPTOR_HEAP_DESC dh{};
+    dh.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    dh.NumDescriptors = 1;
+    ComPtr<ID3D12DescriptorHeap> heap;
+    Check(dev->CreateDescriptorHeap(&dh, IID_PPV_ARGS(&heap)), "CreateDescriptorHeap");
+    const auto rtv = heap->GetCPUDescriptorHandleForHeapStart();
+    dev->CreateRenderTargetView(many.Get(), nullptr, rtv);
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT place{};
+    UINT64 rowBytes = 0, bytes = 0;
+    dev->GetCopyableFootprints(&td, 0, 1, 0, &place, nullptr, &rowBytes, &bytes);
+    auto readback = CreateBuffer(dev, bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+
+    ID3D12GraphicsCommandList* list = g.list.Get();
+    Check(g.allocator->Reset(), "ID3D12CommandAllocator::Reset");
+    Check(list->Reset(g.allocator.Get(), pso), "ID3D12GraphicsCommandList::Reset");
+    list->SetGraphicsRootSignature(root);
+    list->SetGraphicsRoot32BitConstant(1, flags, 0);
+    const D3D12_VIEWPORT viewport{0, 0, kOutputSide, kOutputSide, 0, 1};
+    const D3D12_RECT scissor{0, 0, kOutputSide, kOutputSide};
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    list->DrawInstanced(3, 1, 0, 0);
+    auto transition = [&](ID3D12Resource* r, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource   = r;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = before;
+        b.Transition.StateAfter  = after;
+        list->ResourceBarrier(1, &b);
+    };
+    transition(many.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+    list->ResolveSubresource(one.Get(), 0, many.Get(), 0, f.format);
+    transition(one.Get(), D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    dst.pResource       = readback.Get();
+    dst.Type            = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint = place;
+    src.pResource       = one.Get();
+    src.Type            = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    Check(list->Close(), "ID3D12GraphicsCommandList::Close");
+    ID3D12CommandList* lists[] = {list};
+    g.queue->ExecuteCommandLists(1, lists);
+    WaitForGpu(g);
+    const uint8_t* p = nullptr;
+    Check(readback->Map(0, nullptr, reinterpret_cast<void**>(const_cast<uint8_t**>(&p))), "Map (resuelta)");
+    std::vector<uint8_t> image;
+    for (UINT y = 0; y < kOutputSide; ++y) image.insert(image.end(), p + static_cast<size_t>(y) * place.Footprint.RowPitch, p + static_cast<size_t>(y) * place.Footprint.RowPitch + rowBytes);
+    const D3D12_RANGE none{0, 0};
+    readback->Unmap(0, &none);
+    return image;
+}
+
 // Devuelve cuántas filas fallan.
 size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
     auto root = CreateStreamRootSignature(g.device.Get());
     const std::vector<uint8_t> vs = ReadBinary(shaderDir / "output_vs.cso"), ps = ReadBinary(shaderDir / "output_ps.cso"),
-                               psDepth = ReadBinary(shaderDir / "output_ps_depth.cso");
-    auto createPso = [&](DXGI_FORMAT target, const D3D12_RENDER_TARGET_BLEND_DESC* blend, DXGI_FORMAT depth, D3D12_COMPARISON_FUNC func, bool write) {
+                               psDepth = ReadBinary(shaderDir / "output_ps_depth.cso"), psResolve = ReadBinary(shaderDir / "output_ps_resolve.cso");
+    auto createPso = [&](DXGI_FORMAT target, const D3D12_RENDER_TARGET_BLEND_DESC* blend, DXGI_FORMAT depth, D3D12_COMPARISON_FUNC func, bool write, UINT samples = 1) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
-        const std::vector<uint8_t>& pixel = depth == DXGI_FORMAT_UNKNOWN ? ps : psDepth;
+        const std::vector<uint8_t>& pixel = samples > 1 ? psResolve : depth == DXGI_FORMAT_UNKNOWN ? ps : psDepth;
         pd.pRootSignature                  = root.Get();
         pd.VS                              = {vs.data(), vs.size()};
         pd.PS                              = {pixel.data(), pixel.size()};
@@ -256,7 +334,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
         pd.PrimitiveTopologyType            = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         pd.NumRenderTargets                 = 1;
         pd.RTVFormats[0]                    = target;
-        pd.SampleDesc.Count                 = 1;
+        pd.SampleDesc.Count                 = samples;
         ComPtr<ID3D12PipelineState> pso;
         Check(g.device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso)), "CreateGraphicsPipelineState (salida)");
         return pso;
@@ -429,6 +507,41 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
         failed += !pass;
         pad(d.name, 16);
         std::printf(" | %26.4f%% | %21.4f | %5zu %5zu %5zu %5zu    | %s\n", percent(equal, 2 * kOutputPixels), worst, wrong[0], wrong[1], wrong[2], wrong[3], pass ? "PASS" : "FAIL");
+    }
+    std::printf("\n=== Resolver MSAA: %u píxeles por fila (pasos del formato; en flotante, de 1/1024) ===\n", kOutputPixels);
+    pad("formato", 16);
+    std::printf(" | muestras | a medio paso o menos | pasos de la media, máx. | iguales a la media sin pasar a lineal | veredicto\n");
+    const std::pair<OutputFormat, UINT> resolves[] = {{kRgba8, 0}, {kRgba8s, 1}, {kRgba16f, 2}};
+    for (const auto& r : resolves) {
+        const OutputFormat& f = r.first;
+        for (const UINT samples : {4u, 8u}) {
+            const auto pso   = createPso(f.format, nullptr, DXGI_FORMAT_UNKNOWN, D3D12_COMPARISON_FUNC_ALWAYS, false, samples);
+            const auto image = RunResolve(g, root.Get(), pso.Get(), f, samples, r.second << 8);
+            size_t total = 0, half = 0, encoded = 0;
+            double worst = 0;
+            for (UINT n = 0; n < kOutputPixels; ++n)
+                for (UINT c = 0; c < 4; ++c) {
+                    double mean = 0, codes = 0;
+                    for (UINT i = 0; i < samples; ++i) {
+                        const uint32_t h = Hash(n * 64 + i * 4 + c);
+                        codes += (h & 255) / 255.0 / samples;
+                        mean += (r.second == 2 ? (h & 1023) / 1024.0 : r.second == 1 && c < 3 ? SrgbToLinear((h & 255) / 255.0) : (h & 255) / 255.0) / samples;
+                    }
+                    const uint32_t got = ReadCode(f, &image[static_cast<size_t>(n) * f.bytes], c);
+                    ++total;
+                    encoded += r.second < 2 && got == static_cast<uint32_t>(std::floor(codes * 255 + 0.5));
+                    const double off = r.second == 2 ? std::abs(HalfToFloat(got) - mean) * 1024 : StepsOff(f, c, mean, got);
+                    half += off <= 0.5 + 1e-9;
+                    if (!(off <= worst)) worst = off;
+                }
+            const bool pass = worst <= kResolveMargin;
+            failed += !pass;
+            pad(f.name, 16);
+            std::printf(" | %8u | %19.4f%% | %23.4f |", samples, percent(half, total), worst);
+            if (r.second < 2) std::printf(" %35.4f%% |", percent(encoded, total));
+            else              std::printf("                                    - |");
+            std::printf(" %s\n", pass ? "PASS" : "FAIL");
+        }
     }
     std::printf("Salida: %s\n", failed == 0 ? "PASS" : "FAIL");
     return failed;

@@ -12,7 +12,7 @@ RWStructuredBuffer<Pixel> gPixels : register(u0);
 
 cbuffer Constants : register(b0)
 {
-    uint gFlags;  // bits 0 a 7: semilla; 8: malla; 9: vértices en 1/1024 de píxel
+    uint gFlags;  // bits 0 a 7: semilla; 8: malla; 9: vértices en 1/1024 de píxel; 10: recorte; 11: muy grandes; 12: líneas
 };
 
 struct Varyings
@@ -54,8 +54,8 @@ Varyings main(uint id : SV_VertexID)
     }
     else
     {
-        // Un triángulo al azar en cada casilla de 32 x 32 píxeles.
-        const uint cell = id / 3;
+        // Un triángulo (o una línea) al azar en cada casilla de 32 x 32 píxeles.
+        const uint cell = id / (gFlags & 0x1000 ? 2 : 3);
         h = Hash(seed + id);
         p = uint2(cell % CELLS, cell / CELLS) * 32 * SUBPIXELS + uint2(h & 32767, (h >> 15) & 32767);
         // Uno de cada cuatro, con los vértices en medios píxeles: los bordes caen en los centros.
@@ -63,11 +63,21 @@ Varyings main(uint id : SV_VertexID)
     }
     if (!(gFlags & 0x200)) p &= ~3u;  // a 1/256 de píxel
 
-    const uint  g = Hash(h ^ 0x9E3779B9u);
-    const float w = float(1u << (g & 3)) / 2;  // 0.5, 1, 2 o 4
-    const float z = float((g >> 2) & 0xFFFF) / 65536;
+    // Muy por fuera de la pantalla: de -4096 a 4096 píxeles.
+    if (gFlags & 0x800) p = uint2(int2(h, Hash(h)) & 0x7FFFFC) - 4096 * SUBPIXELS;
+
+    const uint g = Hash(h ^ 0x9E3779B9u);
+    float w = float(1u << (g & 3)) / 2;  // 0.5, 1, 2 o 4
+    float z = float((g >> 2) & 0xFFFF) / 65536;
+    if (gFlags & 0x400)
+    {
+        // Recorte: de -512 a 1535 píxeles, z de -0.5 a 1.5 y, a veces, detrás de la cámara.
+        p = uint2(int2(h, Hash(h)) & 0x1FFFFC) - 512 * SUBPIXELS;
+        z = z * 2 - 0.5;
+        if ((g >> 18) % 4 == 0) w = -w;
+    }
     Varyings v;
-    v.pos = float4(float(p.x) / 524288 - 1, 1 - float(p.y) / 524288, z, 1) * w;
+    v.pos = float4(float(int(p.x)) / 524288 - 1, 1 - float(int(p.y)) / 524288, z, 1) * w;
     v.a = float(Hash(g) & 0xFFFF) / 65536;
     v.b = float(Hash(g) >> 16) / 65536;
     return v;
