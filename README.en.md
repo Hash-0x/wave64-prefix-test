@@ -91,7 +91,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 | Hypothesis | Status | What is known |
 |:--|:--|:--|
 | **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
-| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU |
+| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
 | **H3.** The problem is resource fidelity (textures, DCC, BCPack) | ⚪ Not started | — |
 
 ## What is left
@@ -105,7 +105,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** H2 reading from disk
+- [ ] **Next:** H3, BC textures against a CPU reference
 
 </td>
 <td>
@@ -113,13 +113,14 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 - [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
 - [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
 - [ ] H2 with VRAM written by the CPU<br><sub>enable Resizable BAR in the BIOS</sub>
+- [ ] H2 with DirectStorage<br><sub>download its SDK</sub>
 
 </td>
 <td>
 
 - [ ] Translate from RDNA 2 binaries
 - [ ] Image conformance
-- [ ] H3: resource fidelity
+- [ ] H3: DCC and BCPack
 
 </td>
 </tr>
@@ -157,12 +158,14 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 <summary><b>Options and exit codes</b></summary>
 
 ```
-wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream]
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
   --bench       measures GPU times after the test; does not change the exit code
   --stream      instead of the tests, measures memory and streaming (H2); about 40 s
+  --disk DIR    instead of the tests, measures streaming from disk (H2) with a 2 GB
+                temporary file in DIR; under 2 minutes on an NVMe drive
 ```
 
 | Code | Meaning |
@@ -379,8 +382,68 @@ debug layer (0 errors and 0 warnings). Out of nine deliberate errors:
 
 > [!NOTE]
 > It is synthetic: the shader reads with `Load`, without filtering, mips or compressed textures;
-> there is no disk or decompression, and the frame is short. It was not run on WARP, where
-> measuring PCIe would make no sense.
+> there is no decompression, and the frame is short. It was not run on WARP, where measuring PCIe
+> would make no sense.
+
+**Disk.** `--disk DIR` creates a 2 GB file in that folder with 32,768 different tiles, reads it
+without the Windows cache and without intermediate copies, from the SSD to the upload buffer, and
+Windows deletes it on close. Three runs on a PCIe 3.0 NVMe drive (Crucial P3) with 1% free. Random reads:
+
+| Batch | ms, p50 / p99 | CPU ms to request it, p50 | GB/s |
+|---|---|---|---|
+| 1 read of 64 KB | 0.15–0.35 / 0.29–2.60 | 0.01–0.02 | 0.1–0.4 |
+| 64 of 64 KB (4 MB) | 1.38–1.41 / 1.79–1.92 | 0.42–0.48 | 2.9 |
+| 1024 of 64 KB (64 MB) | 19.79–20.12 / 20.76–22.80 | 8.31–8.59 | 2.8–3.4 |
+| 16 of 4 MB (64 MB) | 19.56–19.58 / 20.17–20.98 | 2.99–3.14 | 3.4 |
+
+The same frame as before, at 60 fps (16.67 ms), with random tiles, the emulated load and the copy
+queue. "Late" counts frames more than 5% over, out of 399:
+
+| MB per frame | Source | CPU ms to request | ms waiting for the disk, p50 / p99 | ms per frame, p50 / p99 | Late |
+|---|---|---|---|---|---|
+| 4 | memory | — | — | 16.7 / 16.7 | 0–1 |
+| 4 | disk, same frame | 0.5–0.6 | 0.9 / 1.2–1.3 | 16.7 / 16.7 | 0–1 |
+| 4 | disk, 2 frames earlier | 0.5 | 0.0 / 0.1 | 16.7 / 16.7 | 0 |
+| 16 | memory | — | — | 16.7 / 16.7 | 0 |
+| 16 | disk, same frame | 2.1–2.3 | 2.8–2.9 / 3.5–3.6 | 16.7 / 16.7 | 0 |
+| 16 | disk, 2 frames earlier | 2.1 | 0.1–0.2 / 0.3 | 16.7 / 16.7 | 0 |
+| 48 | memory | — | — | 16.7 / 16.7 | 0 |
+| 48 | disk, same frame | 6.5–6.6 | 8.3–8.5 / 9.8–10.0 | 16.7 / 16.7–18.1 | 2–6 |
+| 48 | disk, 2 frames earlier | 6.4–6.8 | 0.6 / 1.0–1.5 | 16.7 / 16.7 | 0–1 |
+| 64 | memory | — | — | 16.7 / 16.7 | 0 |
+| 64 | disk, same frame | 8.9–9.0 | 10.9–11.0 / 12.3–13.0 | 20.6–20.7 / 22.4–22.9 | 399 |
+| 64 | disk, 2 frames earlier | 8.8–9.1 | 1.1–2.3 / 25.6–27.8 | 16.7 / 34.7–38.4 | 116–133 |
+
+- **The disk is the bottleneck, not PCIe:** it gives 3.4 GB/s and PCIe, 23 GB/s.
+- **The limit:** at 60 fps about 54 MB fit in a frame. With 48 almost everything arrives on time;
+  with 64, every frame is late when reading in the same one. Sony advertises 5.5 GB/s for the PS5.
+- **Requesting ahead:** doing it 2 frames earlier removes almost all the waiting up to 48 MB, at
+  the cost of guessing 33 ms in advance. With 64 MB fewer are late, but with bigger hitches: p99 of
+  34.7–38.4 ms versus 22.4–22.9. The disk probably does not serve the requests in order.
+- **The CPU counts too:** requesting 1024 reads costs 8.3–8.6 ms, about 8 us each; with 4 MB reads,
+  3.0–3.1 ms. Here the frame thread pays for it.
+- **Compared with H1:** emulating divergence adds 2.9 ms; reading 16 MB in the same frame, about
+  5 ms between requesting and waiting. From disk, streaming does weigh more.
+
+Each run checks 5,624,064 tiles, 0 wrong in all four (one with the debug layer, 0 errors and 0
+warnings). Out of six deliberate errors:
+
+- Four in the data (neighboring tile, swapped destination, one altered byte or skipped reads) fail
+  in all 8 combinations with disk.
+- Waiting for the disk after submitting the copy always fails when reading in the same frame; with
+  2 ahead, only with 48 and 64 MB, because with less the data had already arrived.
+- Leaving no room in the ring for reads made ahead is not visible at 60 fps, because the previous
+  copy has already finished. Unpaced and repeating each copy six times, it fails at any size.
+
+Removing the flag that bypasses the Windows cache raises 4 MB reads to 6.0 GB/s: the figures above
+come from the SSD and not from memory.
+
+> [!NOTE]
+> The file was just written, and on a QLC SSD older data may read more slowly. There is no
+> DirectStorage or GPU decompression, and the second run measured slower single reads, probably
+> because of other activity. On an external USB SSD, reading at 41 MB/s, it was stopped after 10
+> minutes without finishing. Unexplained: in a test without the 60 fps pace, the physical load with
+> 64 MB from disk went from 1.35 to 2.3–2.5 ms of GPU, and the emulated one barely changed.
 
 ## What a PASS proves
 
@@ -592,7 +655,8 @@ wave64-prefix-test/
 ├── build.bat                     builds without CMake
 ├── assets/                       charts for the READMEs (charts.py generates them)
 ├── src/main.cpp                  D3D12 host in C++17
-├── src/streaming.h               H2 experiment (--stream)
+├── src/streaming.h               H2 experiments (--stream, --disk)
+├── src/disk.h                    temporary file read without the Windows cache
 ├── tests/controls.py             sensitivity controls
 └── shaders/
     ├── prefix_logical64.hlsl     path 2 (main): groupshared + barriers

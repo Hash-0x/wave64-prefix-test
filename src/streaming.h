@@ -1,9 +1,10 @@
-// H2: ¿cuánto pesan la memoria y el streaming por PCIe? Se incluye desde main.cpp (--stream).
+// H2: ¿cuánto pesan la memoria y el streaming por PCIe? Se incluye desde main.cpp (--stream, --disk).
 //
 // 1. Datos dinámicos: el mismo shader lee su entrada de 4 MB desde distintos sitios.
 // 2. Texturas: cada fotograma sube teselas de 64 KB a una textura de 64 capas de 4 MB, un
 //    shader lee 16 capas y la GPU ejecuta una carga fija. El shader suma cada tesela que
 //    lee y la CPU comprueba, fotograma a fotograma, que veía el contenido correcto.
+// 3. Disco: lo mismo, con teselas leídas al azar de un archivo (--disk).
 #pragma once
 
 constexpr UINT kSliceSide     = 1024;  // RGBA8: 4 MB por capa
@@ -171,8 +172,12 @@ Patterns MakePatterns() {
     return p;
 }
 
+#include "disk.h"
+
 struct StreamStats {
     double gpu50, gpu99, cpu50, cpu99;
+    double issue50, wait50, wait99;  // disco: pedir las lecturas y esperarlas
+    size_t lateFrames;               // más de un 5 % por encima del periodo
     size_t badTiles, checkedTiles;
 };
 
@@ -197,8 +202,33 @@ ComPtr<ID3D12RootSignature> CreateStreamRootSignature(ID3D12Device* dev) {
     return root;
 }
 
-StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12RootSignature* readRoot,
-                      ID3D12PipelineState* readPso, UINT slicesPerFrame, Policy policy, const Patterns& patterns) {
+constexpr UINT kDispatches = 70;
+
+struct StreamPsos {
+    ComPtr<ID3D12PipelineState> physical, emulated, read;
+    ComPtr<ID3D12RootSignature> readRoot;
+};
+
+StreamPsos CreateStreamPsos(Gpu& g, const fs::path& shaderDir) {
+    StreamPsos p;
+    p.physical = CreatePso(g, ReadBinary(shaderDir / "divergence_wave.cso"), "carga física");
+    p.emulated = CreatePso(g, ReadBinary(shaderDir / "divergence_logical64.cso"), "carga emulada");
+    p.readRoot = CreateStreamRootSignature(g.device.Get());
+    const std::vector<uint8_t> code = ReadBinary(shaderDir / "stream_read.cso");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
+    pd.pRootSignature = p.readRoot.Get();
+    pd.CS             = {code.data(), code.size()};
+    Check(g.device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&p.read)), "CreateComputePipelineState (lectura)");
+    return p;
+}
+
+// Sin disco, los datos salen de patterns. Con disco, cada tesela se pide con `ahead`
+// fotogramas de antelación (0: se pide y se espera en el mismo). Con periodMs, ningún
+// fotograma empieza antes de ese tiempo desde el anterior.
+StreamStats RunStream(Gpu& g, const StreamPsos& psos, bool emu, UINT slicesPerFrame, Policy policy,
+                      const Patterns& patterns, DiskFile* disk = nullptr, UINT ahead = 0, double periodMs = 0) {
+    ID3D12PipelineState* load = emu ? psos.emulated.Get() : psos.physical.Get();
+    const std::vector<uint32_t>& sums = disk ? disk->sums : patterns.sums;
     constexpr UINT kWarmup = 60, kFrames = 400;
     ID3D12Device* dev = g.device.Get();
     const bool copyQueue = policy != Policy::Direct;
@@ -251,8 +281,7 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
     struct Frame {
         ComPtr<ID3D12CommandAllocator>    directAlloc, copyAlloc;
         ComPtr<ID3D12GraphicsCommandList> directList, copyList;
-        ComPtr<ID3D12Resource>            upload, sums, sumsRead;
-        uint8_t*                          mapped     = nullptr;
+        ComPtr<ID3D12Resource>            sums, sumsRead;
         UINT64                            fenceValue = 0;
         std::vector<int64_t>              expected;  // contenido de cada tesela leída; -1 = nunca escrita
     } frames[kInFlight];
@@ -263,11 +292,19 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
         Check(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, f.copyAlloc.Get(), nullptr, IID_PPV_ARGS(&f.copyList)), "CreateCommandList");
         Check(f.directList->Close(), "Close");
         Check(f.copyList->Close(), "Close");
-        f.upload   = CreateBuffer(dev, std::max<UINT64>(1, tilesPerFrame) * kTileBytes, D3D12_HEAP_TYPE_UPLOAD,
-                                  D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
         f.sums     = CreateBuffer(dev, kSumBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         f.sumsRead = CreateBuffer(dev, kSumBytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
-        Check(f.upload->Map(0, &noRead, reinterpret_cast<void**>(&f.mapped)), "Map (subida)");
+    }
+    struct Upload {
+        ComPtr<ID3D12Resource> buffer;
+        uint8_t*               mapped = nullptr;
+        DiskFile::Batch        reads;
+    };
+    std::vector<Upload> uploads(kInFlight + ahead);
+    for (auto& u : uploads) {
+        u.buffer = CreateBuffer(dev, std::max<UINT64>(1, tilesPerFrame) * kTileBytes, D3D12_HEAP_TYPE_UPLOAD,
+                                D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        Check(u.buffer->Map(0, &noRead, reinterpret_cast<void**>(&u.mapped)), "Map (subida)");
     }
 
     const UINT total = kWarmup + kFrames;
@@ -295,14 +332,14 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
         b.Transition.StateAfter  = after;
         list->ResourceBarrier(1, &b);
     };
-    auto recordCopies = [&](ID3D12GraphicsCommandList* list, const Frame& f, UINT firstSlice) {
+    auto recordCopies = [&](ID3D12GraphicsCommandList* list, const Upload& u, UINT firstSlice) {
         for (UINT i = 0; i < tilesPerFrame; ++i) {
             const UINT slice = (firstSlice + i / kTilesPerSlice) % kSlices, tile = i % kTilesPerSlice;
             D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
             dst.pResource        = texture.Get();
             dst.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
             dst.SubresourceIndex = slice;
-            src.pResource        = f.upload.Get();
+            src.pResource        = u.buffer.Get();
             src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
             src.PlacedFootprint.Offset    = static_cast<UINT64>(i) * kTileBytes;
             src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_TYPELESS, kTileSide, kTileSide, 1, kTileSide * 4};
@@ -318,25 +355,37 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
         for (UINT t = 0; t < kReadTiles; ++t) {
             if (f.expected[t] < 0) continue;
             ++s.checkedTiles;
-            s.badTiles += got[t] != patterns.sums[static_cast<size_t>(f.expected[t])];
+            s.badTiles += got[t] != sums[static_cast<size_t>(f.expected[t])];
         }
         f.sumsRead->Unmap(0, &noRead);
         f.expected.clear();
     };
 
+    auto tileFor = [&](UINT n, UINT i) { return Hash(n * 4099u + i) % static_cast<UINT>(sums.size()); };
+    auto requestReads = [&](UINT n) {
+        Upload& u = uploads[n % uploads.size()];
+        for (UINT i = 0; i < tilesPerFrame; ++i)
+            disk->Read(u.reads, static_cast<UINT64>(tileFor(n, i)) * kTileBytes, kTileBytes, u.mapped + static_cast<size_t>(i) * kTileBytes);
+    };
+    if (disk)
+        for (UINT n = 0; n < ahead; ++n) requestReads(n);
+
     std::vector<int64_t> content(static_cast<size_t>(kSlices) * kTilesPerSlice, -1);
-    std::vector<double> cpuMs;
+    std::vector<double> cpuMs, issueMs, waitMs;
     LARGE_INTEGER qpf, previous{};
     QueryPerformanceFrequency(&qpf);
+    auto msBetween = [&](const LARGE_INTEGER& a, const LARGE_INTEGER& b) {
+        return static_cast<double>(b.QuadPart - a.QuadPart) * 1e3 / static_cast<double>(qpf.QuadPart);
+    };
     for (UINT n = 0; n < total; ++n) {
         Frame& f = frames[n % kInFlight];
         waitFor(directFence.Get(), f.fenceValue);
         waitFor(copyFence.Get(), f.fenceValue);
         verify(f);
         LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        if (n > kWarmup)
-            cpuMs.push_back(static_cast<double>(now.QuadPart - previous.QuadPart) * 1e3 / static_cast<double>(qpf.QuadPart));
+        do QueryPerformanceCounter(&now);  // espera activa: Sleep no tiene precisión suficiente
+        while (msBetween(previous, now) < periodMs);
+        if (n > kWarmup) cpuMs.push_back(msBetween(previous, now));
         previous = now;
 
         // Se escriben las capas siguientes a las del fotograma anterior. Con «fotograma
@@ -350,11 +399,27 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
                 f.expected[t] = content[static_cast<size_t>((firstRead + t / kTilesPerSlice) % kSlices) * kTilesPerSlice + t % kTilesPerSlice];
         };
         if (policy == Policy::CopyNextFrame) snapshot();
+        // Este búfer lo usó por última vez el fotograma n - kInFlight, que ya ha terminado; el
+        // de n + ahead, también.
+        Upload& u = uploads[n % uploads.size()];
+        if (disk) {
+            LARGE_INTEGER a, b, c;
+            QueryPerformanceCounter(&a);
+            if (n + ahead < total) requestReads(n + ahead);
+            QueryPerformanceCounter(&b);
+            disk->Wait(u.reads);
+            QueryPerformanceCounter(&c);
+            if (n >= kWarmup && n + ahead < total) {
+                issueMs.push_back(msBetween(a, b));
+                waitMs.push_back(msBetween(b, c));
+            }
+        }
         for (UINT i = 0; i < tilesPerFrame; ++i) {
-            const UINT pattern = Hash(n * 4099u + i) % kPatterns;
-            std::memcpy(f.mapped + static_cast<size_t>(i) * kTileBytes,
-                        patterns.bytes.data() + static_cast<size_t>(pattern) * kTileBytes, kTileBytes);
-            content[static_cast<size_t>((firstWrite + i / kTilesPerSlice) % kSlices) * kTilesPerSlice + i % kTilesPerSlice] = pattern;
+            const UINT tile = tileFor(n, i);
+            if (!disk)
+                std::memcpy(u.mapped + static_cast<size_t>(i) * kTileBytes,
+                            patterns.bytes.data() + static_cast<size_t>(tile) * kTileBytes, kTileBytes);
+            content[static_cast<size_t>((firstWrite + i / kTilesPerSlice) % kSlices) * kTilesPerSlice + i % kTilesPerSlice] = tile;
         }
         if (policy != Policy::CopyNextFrame) snapshot();
 
@@ -362,7 +427,7 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
         if (copyQueue) {
             Check(f.copyAlloc->Reset(), "Reset");
             Check(f.copyList->Reset(f.copyAlloc.Get(), nullptr), "Reset");
-            recordCopies(f.copyList.Get(), f, firstWrite);
+            recordCopies(f.copyList.Get(), u, firstWrite);
             Check(f.copyList->Close(), "Close");
             ID3D12CommandList* lists[] = {f.copyList.Get()};
             copy->ExecuteCommandLists(1, lists);
@@ -373,12 +438,12 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
 
         ID3D12GraphicsCommandList* list = f.directList.Get();
         Check(f.directAlloc->Reset(), "Reset");
-        Check(list->Reset(f.directAlloc.Get(), readPso), "Reset");
+        Check(list->Reset(f.directAlloc.Get(), psos.read.Get()), "Reset");
         list->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * n);
         if (!copyQueue) {
             for (UINT i = 0; i < slicesPerFrame; ++i)
                 transition(list, texture.Get(), (firstWrite + i) % kSlices, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-            recordCopies(list, f, firstWrite);
+            recordCopies(list, u, firstWrite);
             for (UINT i = 0; i < slicesPerFrame; ++i)
                 transition(list, texture.Get(), (firstWrite + i) % kSlices, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
@@ -386,7 +451,7 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
         transition(list, f.sums.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         ID3D12DescriptorHeap* heaps[] = {descriptors.Get()};
         list->SetDescriptorHeaps(1, heaps);
-        list->SetComputeRootSignature(readRoot);
+        list->SetComputeRootSignature(psos.readRoot.Get());
         list->SetComputeRootUnorderedAccessView(0, f.sums->GetGPUVirtualAddress());
         list->SetComputeRoot32BitConstant(1, firstRead, 0);
         list->SetComputeRootDescriptorTable(2, descriptors->GetGPUDescriptorHandleForHeapStart());
@@ -401,7 +466,7 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
         D3D12_RESOURCE_BARRIER uav{};
         uav.Type          = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         uav.UAV.pResource = output.Get();
-        for (UINT d = 0; d < dispatches; ++d) {
+        for (UINT d = 0; d < kDispatches; ++d) {
             list->Dispatch(kNumGroups, 1, 1);
             list->ResourceBarrier(1, &uav);
         }
@@ -432,6 +497,12 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12
     s.gpu99 = Percentile(gpuMs, 0.99);
     s.cpu50 = Percentile(cpuMs, 0.5);
     s.cpu99 = Percentile(cpuMs, 0.99);
+    if (disk) {
+        s.issue50 = Percentile(issueMs, 0.5);
+        s.wait50  = Percentile(waitMs, 0.5);
+        s.wait99  = Percentile(waitMs, 0.99);
+    }
+    for (const double ms : cpuMs) s.lateFrames += periodMs > 0 && ms > periodMs * 1.05;
     return s;
 }
 
@@ -440,16 +511,7 @@ size_t RunStreaming(Gpu& g, const fs::path& shaderDir, const std::vector<uint32_
     RunPlacement(g, shaderDir, input);
 
     const Patterns patterns = MakePatterns();
-    auto physical = CreatePso(g, ReadBinary(shaderDir / "divergence_wave.cso"), "carga física");
-    auto emulated = CreatePso(g, ReadBinary(shaderDir / "divergence_logical64.cso"), "carga emulada");
-    auto readRoot = CreateStreamRootSignature(g.device.Get());
-    const std::vector<uint8_t> readCode = ReadBinary(shaderDir / "stream_read.cso");
-    D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
-    pd.pRootSignature = readRoot.Get();
-    pd.CS             = {readCode.data(), readCode.size()};
-    ComPtr<ID3D12PipelineState> readPso;
-    Check(g.device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&readPso)), "CreateComputePipelineState (lectura)");
-    constexpr UINT kDispatches = 70;
+    const StreamPsos psos = CreateStreamPsos(g, shaderDir);
 
     size_t bad = 0, checked = 0;
     std::printf("\n=== Streaming: 64 MB de textura leídos y %u dispatches por fotograma, 400 fotogramas (ms) ===\n", kDispatches);
@@ -461,8 +523,7 @@ size_t RunStreaming(Gpu& g, const fs::path& shaderDir, const std::vector<uint32_
         for (const auto& policy : policies) {
             for (const UINT mb : {0u, 4u, 16u, 64u}) {
                 if (mb == 0 && policy.first != Policy::Direct) continue;  // sin copias es el mismo caso
-                const StreamStats s = RunStream(g, emu ? emulated.Get() : physical.Get(), kDispatches, readRoot.Get(),
-                                                readPso.Get(), mb / 4, policy.first, patterns);
+                const StreamStats s = RunStream(g, psos, emu, mb / 4, policy.first, patterns);
                 bad += s.badTiles;
                 checked += s.checkedTiles;
                 std::printf("  %-8s | %-20s | %7u | %7.2f | %6.2f | %13.2f | %6.2f | %zu\n", emu ? "emulada" : "física",
@@ -471,5 +532,69 @@ size_t RunStreaming(Gpu& g, const fs::path& shaderDir, const std::vector<uint32_
         }
     }
     std::printf("Streaming: %s (%zu teselas mal de %zu comprobadas)\n", bad == 0 ? "PASS" : "FAIL", bad, checked);
+    return bad;
+}
+
+// ------------------------------------------------------------------ 3. disco
+
+// Velocidad del disco leyendo directamente al búfer de subida: lotes de `count` peticiones.
+void MeasureDisk(DiskFile& disk, uint8_t* dst, const char* name, UINT count, DWORD bytes, UINT batches) {
+    LARGE_INTEGER qpf, a, b, c;
+    QueryPerformanceFrequency(&qpf);
+    const UINT zones = static_cast<UINT>(static_cast<UINT64>(DiskFile::kTiles) * kTileBytes / bytes);
+    std::vector<double> issueMs, totalMs;
+    double sum = 0;
+    for (UINT n = 0; n < batches; ++n) {
+        DiskFile::Batch batch;
+        QueryPerformanceCounter(&a);
+        for (UINT i = 0; i < count; ++i)
+            disk.Read(batch, static_cast<UINT64>(Hash(n * 4099u + i) % zones) * bytes, bytes, dst + static_cast<size_t>(i) * bytes);
+        QueryPerformanceCounter(&b);
+        disk.Wait(batch);
+        QueryPerformanceCounter(&c);
+        issueMs.push_back(static_cast<double>(b.QuadPart - a.QuadPart) * 1e3 / static_cast<double>(qpf.QuadPart));
+        totalMs.push_back(static_cast<double>(c.QuadPart - a.QuadPart) * 1e3 / static_cast<double>(qpf.QuadPart));
+        sum += totalMs.back();
+    }
+    std::printf("  %-28s | %7.3f | %7.3f | %13.3f | %5.2f\n", name, Percentile(totalMs, 0.5), Percentile(totalMs, 0.99),
+                Percentile(issueMs, 0.5), static_cast<double>(count) * bytes * batches / sum / 1e6);
+}
+
+// Devuelve cuántas teselas leyó mal el shader.
+size_t RunDisk(Gpu& g, const fs::path& shaderDir, const fs::path& dir) {
+    const Patterns patterns = MakePatterns();
+    const StreamPsos psos = CreateStreamPsos(g, shaderDir);
+    std::printf("\nCreando un archivo temporal de 2 GB en %s\n", dir.string().c_str());
+    DiskFile disk(dir, patterns.bytes);
+
+    auto upload = CreateBuffer(g.device.Get(), 64ull << 20, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
+                               D3D12_RESOURCE_STATE_GENERIC_READ);
+    uint8_t* mapped = nullptr;
+    const D3D12_RANGE noRead{0, 0};
+    Check(upload->Map(0, &noRead, reinterpret_cast<void**>(&mapped)), "Map (disco)");
+    std::printf("\n=== Disco, sin caché de Windows (ms por lote) ===\n");
+    std::printf("  lote                         |   p50   |   p99   | pedir, p50    | GB/s\n");
+    MeasureDisk(disk, mapped, "1 x 64 KB al azar", 1, kTileBytes, 4000);
+    MeasureDisk(disk, mapped, "64 x 64 KB al azar (4 MB)", 64, kTileBytes, 400);
+    MeasureDisk(disk, mapped, "1024 x 64 KB al azar (64 MB)", 1024, kTileBytes, 100);
+    MeasureDisk(disk, mapped, "16 x 4 MB (64 MB)", 16, 4u << 20, 100);
+    upload->Unmap(0, nullptr);
+
+    constexpr double kPeriodMs = 1000.0 / 60;
+    size_t bad = 0, checked = 0;
+    std::printf("\n=== Streaming desde disco a 60 fps: teselas de 64 KB al azar, cola de copia, carga emulada (ms) ===\n");
+    std::printf("  origen            | MB/fot. | pedir, p50 | esperar, p50 |  p99   | fotograma p50 |  p99   | tarde de 399 | teselas mal\n");
+    for (const UINT mb : {4u, 16u, 48u, 64u}) {
+        for (const int ahead : {-1, 0, 2}) {
+            const StreamStats s = RunStream(g, psos, true, mb / 4, Policy::CopySameFrame, patterns,
+                                            ahead < 0 ? nullptr : &disk, ahead < 0 ? 0 : static_cast<UINT>(ahead), kPeriodMs);
+            bad += s.badTiles;
+            checked += s.checkedTiles;
+            std::printf("  %-17s | %7u | %10.2f | %12.2f | %6.2f | %13.2f | %6.2f | %12zu | %zu\n",
+                        ahead < 0 ? "memoria" : ahead == 0 ? "disco, mismo fot." : "disco, 2 antes", mb, s.issue50, s.wait50,
+                        s.wait99, s.cpu50, s.cpu99, s.lateFrames, s.badTiles);
+        }
+    }
+    std::printf("Disco: %s (%zu teselas mal de %zu comprobadas)\n", bad == 0 ? "PASS" : "FAIL", bad, checked);
     return bad;
 }

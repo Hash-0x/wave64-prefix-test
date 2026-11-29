@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -1382,7 +1383,7 @@ size_t PrintDebugMessages(ID3D12Device* device) {
 #include "streaming.h"
 
 void PrintUsage() {
-    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream]\n");
+    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR]\n");
 }
 
 // ------------------------------------------------------------------- main
@@ -1392,7 +1393,7 @@ int Run(int argc, char** argv) {
     bool debug = false;
     bool bench = false;
     bool stream = false;
-    fs::path shaderDir;
+    fs::path shaderDir, diskDir;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--adapter" && i + 1 < argc)      adapterIndex = std::atoi(argv[++i]);
@@ -1400,6 +1401,7 @@ int Run(int argc, char** argv) {
         else if (a == "--debug")                   debug = true;
         else if (a == "--bench")                   bench = true;
         else if (a == "--stream")                  stream = true;
+        else if (a == "--disk" && i + 1 < argc)    diskDir = argv[++i];
         else if (a == "--help" || a == "-h") { PrintUsage(); return kExitPass; }
         else { PrintUsage(); return kExitSetupError; }
     }
@@ -1457,8 +1459,9 @@ int Run(int argc, char** argv) {
         return kExitSetupError;
     }
     UploadInput(g, input);
-    if (stream) {
-        const size_t bad = RunStreaming(g, shaderDir, input);
+    if (stream || !diskDir.empty()) {
+        size_t bad = stream ? RunStreaming(g, shaderDir, input) : 0;
+        if (!diskDir.empty()) bad += RunDisk(g, shaderDir, diskDir);
         const size_t errors = debug ? PrintDebugMessages(g.device.Get()) : 0;
         debugDump.device = nullptr;
         return bad > 0 ? kExitLogicalFail : errors > 0 ? kExitSetupError : kExitPass;

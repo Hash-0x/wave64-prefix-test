@@ -87,7 +87,7 @@ ejecutado en la GPU.
 | Hipótesis | Estado | Qué se sabe |
 |:--|:--|:--|
 | **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
-| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho |
+| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho; desde un NVMe a 60 fps, 48 MB por fotograma llegan a tiempo y 64 MB no |
 | **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | ⚪ Sin empezar | — |
 
 ## Qué falta por hacer
@@ -101,7 +101,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** H2 con lectura desde disco
+- [ ] **Siguiente:** H3, texturas BC frente a una referencia de CPU
 
 </td>
 <td>
@@ -109,13 +109,14 @@ ejecutado en la GPU.
 - [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
 - [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
 - [ ] H2 con VRAM escrita por la CPU<br><sub>activar Resizable BAR en la BIOS</sub>
+- [ ] H2 con DirectStorage<br><sub>descargar su SDK</sub>
 
 </td>
 <td>
 
 - [ ] Traducir desde binarios RDNA 2
 - [ ] Conformidad de imagen
-- [ ] H3: fidelidad de recursos
+- [ ] H3: DCC y BCPack
 
 </td>
 </tr>
@@ -153,12 +154,14 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 <summary><b>Opciones y códigos de salida</b></summary>
 
 ```
-wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream]
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
   --bench       mide los tiempos de GPU tras la prueba; no cambia el código de salida
   --stream      en lugar de las pruebas, mide la memoria y el streaming (H2); unos 40 s
+  --disk DIR    en lugar de las pruebas, mide el streaming desde disco (H2) con un archivo
+                temporal de 2 GB en DIR; menos de 2 minutos en un NVMe
 ```
 
 | Código | Significado |
@@ -374,9 +377,69 @@ ellas con la capa de depuración (0 errores y 0 avisos). De nueve errores a prop
   para que dure más que el fotograma, sí; y el búfer compartido, en todas las combinaciones.
 
 > [!NOTE]
-> Es sintético: el shader lee con `Load`, sin filtrado, mips ni texturas comprimidas; no hay disco
-> ni descompresión, y el fotograma es corto. No se ha ejecutado en WARP, donde no tendría sentido
+> Es sintético: el shader lee con `Load`, sin filtrado, mips ni texturas comprimidas; no hay
+> descompresión, y el fotograma es corto. No se ha ejecutado en WARP, donde no tendría sentido
 > medir PCIe.
+
+**Disco.** `--disk DIR` crea en esa carpeta un archivo de 2 GB con 32 768 teselas distintas, lo lee
+sin la caché de Windows y sin copias intermedias, del SSD al búfer de subida, y Windows lo borra al
+cerrarse. Son tres ejecuciones en un NVMe PCIe 3.0 (Crucial P3) con el 1 % libre. Lecturas al azar:
+
+| Lote | ms, p50 / p99 | ms de CPU al pedirlo, p50 | GB/s |
+|---|---|---|---|
+| 1 lectura de 64 KB | 0,15–0,35 / 0,29–2,60 | 0,01–0,02 | 0,1–0,4 |
+| 64 de 64 KB (4 MB) | 1,38–1,41 / 1,79–1,92 | 0,42–0,48 | 2,9 |
+| 1024 de 64 KB (64 MB) | 19,79–20,12 / 20,76–22,80 | 8,31–8,59 | 2,8–3,4 |
+| 16 de 4 MB (64 MB) | 19,56–19,58 / 20,17–20,98 | 2,99–3,14 | 3,4 |
+
+El mismo fotograma de antes, a 60 fps (16,67 ms), con teselas al azar, la carga emulada y la cola
+de copia. «Tarde» cuenta los fotogramas que se pasan más de un 5 %, de 399:
+
+| MB por fotograma | Origen | ms de CPU al pedir | ms de espera al disco, p50 / p99 | ms por fotograma, p50 / p99 | Tarde |
+|---|---|---|---|---|---|
+| 4 | memoria | — | — | 16,7 / 16,7 | 0–1 |
+| 4 | disco, mismo fotograma | 0,5–0,6 | 0,9 / 1,2–1,3 | 16,7 / 16,7 | 0–1 |
+| 4 | disco, 2 fotogramas antes | 0,5 | 0,0 / 0,1 | 16,7 / 16,7 | 0 |
+| 16 | memoria | — | — | 16,7 / 16,7 | 0 |
+| 16 | disco, mismo fotograma | 2,1–2,3 | 2,8–2,9 / 3,5–3,6 | 16,7 / 16,7 | 0 |
+| 16 | disco, 2 fotogramas antes | 2,1 | 0,1–0,2 / 0,3 | 16,7 / 16,7 | 0 |
+| 48 | memoria | — | — | 16,7 / 16,7 | 0 |
+| 48 | disco, mismo fotograma | 6,5–6,6 | 8,3–8,5 / 9,8–10,0 | 16,7 / 16,7–18,1 | 2–6 |
+| 48 | disco, 2 fotogramas antes | 6,4–6,8 | 0,6 / 1,0–1,5 | 16,7 / 16,7 | 0–1 |
+| 64 | memoria | — | — | 16,7 / 16,7 | 0 |
+| 64 | disco, mismo fotograma | 8,9–9,0 | 10,9–11,0 / 12,3–13,0 | 20,6–20,7 / 22,4–22,9 | 399 |
+| 64 | disco, 2 fotogramas antes | 8,8–9,1 | 1,1–2,3 / 25,6–27,8 | 16,7 / 34,7–38,4 | 116–133 |
+
+- **El disco es el cuello de botella, no PCIe:** da 3,4 GB/s y PCIe, 23 GB/s.
+- **El límite:** a 60 fps caben unos 54 MB por fotograma. Con 48 casi todo llega a tiempo; con 64,
+  todos los fotogramas llegan tarde si se lee en el mismo. Sony anuncia 5,5 GB/s para la PS5.
+- **Pedir con antelación:** hacerlo 2 fotogramas antes quita casi toda la espera hasta 48 MB, a
+  cambio de acertar con 33 ms de adelanto. Con 64 MB llegan tarde menos, pero con tirones mayores:
+  p99 de 34,7–38,4 ms frente a 22,4–22,9. Probablemente el disco no atiende las peticiones en orden.
+- **La CPU también cuenta:** pedir 1024 lecturas cuesta 8,3–8,6 ms, unos 8 us cada una; con
+  lecturas de 4 MB, 3,0–3,1 ms. Aquí lo paga el hilo del fotograma.
+- **Frente a H1:** emular la divergencia añade 2,9 ms; leer 16 MB en el mismo fotograma, unos 5 ms
+  entre pedir y esperar. Desde disco, el streaming sí pesa más.
+
+Cada ejecución comprueba 5 624 064 teselas, 0 mal en las cuatro (una con la capa de depuración, 0
+errores y 0 avisos). De seis errores a propósito:
+
+- Cuatro de datos (tesela vecina, destino cambiado, un byte alterado o lecturas saltadas) fallan en
+  las 8 combinaciones con disco.
+- Esperar al disco después de enviar la copia falla siempre al leer en el mismo fotograma; con 2
+  de antelación, solo con 48 y 64 MB, porque con menos los datos ya habían llegado.
+- No dejar sitio en el anillo para las lecturas adelantadas no se ve a 60 fps, porque la copia
+  anterior ya ha acabado. Sin ritmo y repitiendo seis veces cada copia, falla con cualquier tamaño.
+
+Quitar la marca que evita la caché de Windows sube la lectura de 4 MB a 6,0 GB/s: las cifras
+anteriores salen del SSD y no de la memoria.
+
+> [!NOTE]
+> El archivo está recién escrito, y en un SSD QLC los datos antiguos pueden leerse más despacio. No
+> hay DirectStorage ni descompresión en GPU, y la segunda ejecución midió más lentas las lecturas
+> sueltas, seguramente por otra actividad. En un SSD externo por USB, que leía a 41 MB/s, se paró a
+> los 10 minutos sin acabar. Sin explicar: en una prueba sin ritmo de 60 fps, la carga física con 64
+> MB de disco subía de 1,35 a 2,3–2,5 ms de GPU, y la emulada apenas cambiaba.
 
 ## Qué demuestra un PASS
 
@@ -587,7 +650,8 @@ wave64-prefix-test/
 ├── build.bat                     compila sin CMake
 ├── assets/                       gráficos de los README (charts.py los genera)
 ├── src/main.cpp                  host D3D12 en C++17
-├── src/streaming.h               experimento de H2 (--stream)
+├── src/streaming.h               experimentos de H2 (--stream, --disk)
+├── src/disk.h                    archivo temporal leído sin la caché de Windows
 ├── tests/controls.py             controles de sensibilidad
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
