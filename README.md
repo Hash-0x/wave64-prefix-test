@@ -1,24 +1,45 @@
-# wave64-prefix-test
+<h1 align="center">wave64-prefix-test</h1>
 
-Prueba mínima de corrección en Direct3D 12: ¿puede una GPU (pensada para NVIDIA,
-con ondas de 32 lanes) reproducir una **suma prefija exclusiva sobre 64 hilos
-lógicos**, valor por valor, frente a una referencia calculada en CPU?
+<p align="center">
+  ¿Puede una GPU con ondas de 32 lanes comportarse como una de 64?<br>
+  Pruebas de corrección y coste en Direct3D 12, valor por valor frente a la CPU.
+</p>
+
+<p align="center">
+  <img alt="Direct3D: 12" src="https://img.shields.io/badge/Direct3D-12-2a78d6?style=flat-square">
+  <img alt="HLSL: SM 6.0" src="https://img.shields.io/badge/HLSL-SM%206.0-2a78d6?style=flat-square">
+  <img alt="C++: 17" src="https://img.shields.io/badge/C%2B%2B-17-2a78d6?style=flat-square">
+  <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
+  <img alt="estado: en progreso" src="https://img.shields.io/badge/estado-en%20progreso-eb6834?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#progreso">Progreso</a> ·
+  <a href="#cómo-funciona">Cómo funciona</a> ·
+  <a href="#empezar">Empezar</a> ·
+  <a href="#coste">Coste</a> ·
+  <a href="#qué-demuestra-un-pass">Qué demuestra</a> ·
+  <a href="#detalles">Detalles</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/prefix-dark.svg">
+  <img alt="Suma prefija de 64 unos: la emulada llega a 63 y coincide con la CPU; la física reinicia en el índice 32 y termina en 31" src="assets/prefix-light.svg" width="880">
+</picture>
 
 ## Progreso
 
-Estado a 29 de noviembre de 2026, en una RTX 4070 SUPER (driver 32.0.16.2124). La
-pregunta de fondo es si las operaciones de onda de 64 lanes (wave64) se pueden
-reproducir en una GPU con ondas de 32, y a qué coste.
+Estado a 29 de noviembre de 2026, en una RTX 4070 SUPER (driver 32.0.16.2124) y en
+WARP, el adaptador por software de Microsoft. Cada ejecución compara 1 048 576
+valores por prueba; ✅ indica ejecuciones con PASS.
 
-| Prueba | Grupos | GPU | WARP | Coste frente a la física |
-|---|---|---|---|---|
-| Suma exclusiva, enteros | 64 | PASS 100/100 | PASS 3/3 | las barreras, x1,5 |
-| Divergencia (`if`/`else` y bucle) | 64 / 256 | PASS 100/100 | PASS 3/3 | x3,6 / x4,7 |
-| Bucles anidados | 64 / 256 | PASS 100/100 | PASS 3/3 | x3,8 / x6,4 |
-| Floats: suma, mínimo, máximo, punto fijo | 64 / 256 | PASS 100/100 | PASS 3/3 | sin base comparable |
-| Floats con divergencia | 64 / 256 | PASS 100/100 | PASS 3/3 | x3,2 / x3,4 |
-
-Cada ejecución compara 1 048 576 valores por prueba con una referencia de CPU.
+| Prueba | Grupos | RTX 4070 SUPER | WARP | Coste frente a la física |
+|:--|:-:|:-:|:-:|:-:|
+| Suma exclusiva, enteros | 64 | ✅ 100/100 | ✅ 3/3 | las barreras, ×1,5 |
+| Divergencia (`if`/`else` y bucle) | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,6 / ×4,7 |
+| Bucles anidados | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,8 / ×6,4 |
+| Floats: suma, mínimo, máximo, punto fijo | 64 / 256 | ✅ 100/100 | ✅ 3/3 | sin base comparable |
+| Floats con divergencia | 64 / 256 | ✅ 100/100 | ✅ 3/3 | ×3,2 / ×3,4 |
 
 **Conclusiones por ahora**
 
@@ -38,53 +59,64 @@ Cada ejecución compara 1 048 576 valores por prueba con una referencia de CPU.
 - [ ] Detectar la salida del bucle por onda individual (comportamiento indefinido).
 - [ ] Automatizar los controles de la sección «Sensibilidad», hoy hechos a mano.
 
-## Estructura
+## Cómo funciona
 
-```
-wave64-prefix-test/
-├── CMakeLists.txt
-├── build.bat                     compila sin CMake
-├── src/main.cpp                  host D3D12 en C++17
-└── shaders/
-    ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
-    ├── divergence.hlsl           operaciones de onda dentro de ramas y bucles
-    ├── common.hlsli              datos, máscaras y tamaño de grupo compartidos
-    ├── floats.hlsl               suma, mínimo y máximo de floats
-    ├── float_divergence.hlsl     lo mismo dentro de ramas y bucles
-    └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
-                                  ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)
+```mermaid
+flowchart LR
+    I["Datos sintéticos<br>semilla fija"] --> CPU["Referencia en CPU<br>onda de 64 lanes"]
+    I --> L["Ruta emulada<br>groupshared + barreras"]
+    I --> F["Ruta física<br>wave intrinsics"]
+    CPU --> C{"¿Iguales,<br>valor por valor?"}
+    L --> C
+    C -- sí --> P["PASS · código 0"]
+    C -- no --> X["FAIL · código 1"]
+    F -. "solo diagnóstico" .-> R["Valida el modelo de CPU<br>con las ondas reales"]
 ```
 
-## Qué hace
+- **Ramas:** se convierten en predicados, para que todos los hilos alcancen todas las barreras.
+- **Bucles:** terminan por votación de todo el grupo, no de cada onda.
+- **Operaciones de onda:** se reconstruyen con `groupshared`, atómicos y barreras, sin depender del ancho ni del orden de las lanes físicas.
 
-| Ruta | Shader | Para qué sirve | ¿Decide el resultado? |
-|---|---|---|---|
-| 1. Física | `prefix_wave_default.cso` (cs_6_0) | `WavePrefixSum` con la onda que elija el driver. Registra `WaveGetLaneCount`, `WaveGetLaneIndex` y un id de onda para ver dónde reinicia la suma. | No (diagnóstico) |
-| 2. Lógica de 64 | `prefix_logical64.cso` (cs_6_0) | Escaneo sobre `SV_GroupIndex` con `groupshared` y barreras en flujo uniforme. No usa intrinsics de onda. | **Sí**: PASS/FAIL y código de salida |
-| 3. Nativa | `prefix_wave_native64.cso` (cs_6_6) | `[WaveSize(64)]`, solo si el adaptador declara 64 en `[WaveLaneCountMin, WaveLaneCountMax]` y SM 6.6. | No (se informa aparte) |
-| Divergencia | `divergence_logical64.cso` (cs_6_0) | Suma y ballot de 64 lanes dentro de un `if`/`else` y un bucle divergentes, traducidos con predicados. | **Sí** |
-| Divergencia 256 | `divergence_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | Lo mismo con 4 ondas lógicas por grupo, cada una con otro patrón de lanes y otro número de iteraciones. | **Sí** |
-| Bucles anidados | `nested_logical64.cso` y `nested_logical256.cso` (`-D NESTED=1`) | Un bucle divergente dentro de otro, cada uno con su votación y su salida temprana. `nested_wave.cso` es su versión física. | **Sí** |
-| Divergencia física | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | El programa original con la onda del driver. Valida la referencia de CPU contra hardware. | No (diagnóstico) |
-| Floats | `float_logical64.cso` y `float_logical256.cso` (cs_6_0) | Suma exclusiva, mínimo y máximo de floats, y la suma en punto fijo. `float_wave.cso` es `WavePrefixSum` física. | **Sí** |
-| Floats con divergencia | `float_divergence_logical64.cso` y `float_divergence_logical256.cso` | Sumas y mínimos de floats dentro de ramas y de un bucle cuya salida depende de los últimos bits. `float_divergence_wave.cso` es la versión física. | **Sí** |
+## Empezar
 
-Datos de entrada (16 384 grupos de 64; la tabla de salida muestra los dos primeros):
+Necesitas Windows 10 u 11 y Visual Studio 2022 Build Tools con **Desarrollo para el
+escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 
-- **Caso 0:** 64 valores iguales a 1. La CPU debe dar `e[31]=31`, `e[32]=32`, `e[63]=63`; el programa lo comprueba antes de usar la GPU.
-- **Caso 1 y resto de grupos:** enteros 0..15 generados con un LCG de semilla fija `0x5EED1234`. Es un LCG explícito, no `std::uniform_int_distribution`, para que la secuencia sea la misma con cualquier compilador.
+```powershell
+.\build.bat
+.\build\bin\wave64_prefix_test.exe
+```
 
-La ruta física se valida sin suponer ningún orden de lanes. La CPU agrupa los
-hilos por `(grupo, WaveReadLaneFirst(SV_GroupIndex))`, los ordena por lane
-física y recalcula la suma en ese orden.
+<details>
+<summary><b>Opciones y códigos de salida</b></summary>
 
-## Requisitos
+```
+wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
+  --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
+  --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
+  --debug       activa la capa de depuración de D3D12 (requiere "Graphics Tools" de Windows)
+  --bench       mide los tiempos de GPU tras la prueba; no cambia el código de salida
+```
+
+| Código | Significado |
+|---|---|
+| 0 | Las rutas lógicas (suma, y divergencia, bucles anidados, floats y floats con divergencia en grupos de 64 y 256) coinciden con la CPU en los 1 048 576 valores de cada una (PASS) |
+| 1 | Alguna ruta lógica discrepa de la CPU (FAIL) |
+| 2 | Error de configuración: sin dispositivo, sin SM 6.0, shader no encontrado, etc. |
+
+</details>
+
+<details>
+<summary><b>Requisitos completos</b></summary>
 
 - Windows 10 (1803 o posterior) o Windows 11, con una GPU y un driver compatibles con D3D12 y Shader Model 6.0.
 - Visual Studio 2022 Build Tools con la carga de trabajo **Desarrollo para el escritorio con C++**. Incluye MSVC, el Windows SDK (que trae `dxc.exe` y `dxil.dll`) y "Herramientas de CMake de C++ para Windows".
 - La ruta nativa necesita además que el runtime de D3D12 y el driver admitan SM 6.6. Si no, se registra como OMITIDA y la prueba principal se ejecuta igual.
 
-## Compilar y ejecutar (PowerShell)
+</details>
+
+<details>
+<summary><b>Compilar con CMake (sin probar todavía)</b></summary>
 
 ```powershell
 # 1. Cargar el entorno x64 de Build Tools en la sesión actual
@@ -109,52 +141,91 @@ GitHub `microsoft/DirectXShaderCompiler`, descomprimido por ejemplo en `C:\tools
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDXC_EXECUTABLE="C:\tools\dxc\bin\x64\dxc.exe"
 ```
 
-### Sin CMake (mismos resultados)
+</details>
 
-`build.bat` localiza las Build Tools con `vswhere` y compila con `dxc` y `cl`. Es la
-vía probada; el `CMakeLists.txt` no se ha ejecutado todavía.
+## Coste
 
-```powershell
-.\build.bat
-.\build\bin\wave64_prefix_test.exe
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/cost-dark.svg">
+  <img alt="Coste frente a la ruta física. Divergencia: 3,6 con grupos de 64 y 4,7 con 256. Bucles anidados: 3,8 y 6,4. Floats con divergencia: 3,2 y 3,4" src="assets/cost-light.svg" width="880">
+</picture>
 
-### Opciones
+> [!NOTE]
+> La comparación es orientativa: la ruta física calcula otro resultado y sus bucles
+> pueden hacer otro número de iteraciones.
 
-```
-wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench]
-  --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
-  --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
-  --debug       activa la capa de depuración de D3D12 (requiere "Graphics Tools" de Windows)
-  --bench       mide los tiempos de GPU tras la prueba; no cambia el código de salida
-```
+<details>
+<summary><b>Tablas de tiempos y método de medida</b></summary>
 
-### Códigos de salida
+Timestamps de GPU alrededor de 16 dispatches por intervalo, 50 repeticiones de
+calentamiento y 100 medidas, con el orden de las rutas rotando y una lista de
+comandos por repetición. En NVIDIA los
+timestamps avanzan a saltos de ~1 us aunque la frecuencia declarada sea mayor;
+por eso no se mide un solo dispatch.
 
-| Código | Significado |
+Medido en una RTX 4070 SUPER (driver 32.0.16.2124), 16 384 grupos, mediana por
+dispatch en 5 ejecuciones:
+
+| Ruta | us por dispatch |
 |---|---|
-| 0 | Las rutas lógicas (suma, y divergencia, bucles anidados, floats y floats con divergencia en grupos de 64 y 256) coinciden con la CPU en los 1 048 576 valores de cada una (PASS) |
-| 1 | Alguna ruta lógica discrepa de la CPU (FAIL) |
-| 2 | Error de configuración: sin dispositivo, sin SM 6.0, shader no encontrado, etc. |
+| Lógica de 64 con barreras | 17,0–19,7 |
+| Lógica de 64 sin barreras (resultado incorrecto) | 11,4–12,8 |
+| Física (`WavePrefixSum`) | 25,8–28,9 |
 
-## Valores de referencia
+Con barreras, el dispatch tarda unas **1,5 veces** lo que sin ellas (x1,49–x1,54, entre +5,6 y +6,9 us).
 
-Calculados en CPU. Las columnas "física" son lo que predice una onda de 32
-lanes, no una medición.
+- La base es la misma ruta sin barreras, no la física: `WavePrefixSum` sale más
+  lenta que la ruta lógica en esta GPU, y restarla daría un coste negativo.
+- La cifra incluye también las optimizaciones que el driver puede hacer al no
+  haber barreras. Es una aproximación, no el coste aislado de la instrucción.
+- El tiempo absoluto varía ~15 % con la frecuencia de la GPU; la proporción es
+  más estable. `ID3D12Device::SetStablePowerState(TRUE)` lo reduciría, pero exige
+  el modo desarrollador de Windows.
 
-| gi | caso 0: entrada | caso 0: CPU | caso 0: física 32 | caso 1: entrada | caso 1: CPU | caso 1: física 32 |
-|---|---|---|---|---|---|---|
-| 0  | 1 | 0  | 0  | 13 | 0   | 0   |
-| 30 | 1 | 30 | 30 | 15 | 243 | 243 |
-| 31 | 1 | 31 | 31 | 14 | 258 | 258 |
-| 32 | 1 | 32 | **0** | 7 | 272 | **0** |
-| 33 | 1 | 33 | 1  | 14 | 279 | 7   |
-| 62 | 1 | 62 | 30 | 7  | 422 | 150 |
-| 63 | 1 | 63 | 31 | 10 | 429 | 157 |
+#### Divergencia
 
-En una GPU con ondas de 32, lo esperable es: ruta física coherente con sus ondas
-pero distinta de la suma lógica (reinicia en gi = 32), ruta lógica PASS y
-comparación nativa OMITIDA si el rango de onda es [32, 32].
+Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
+
+| Ruta | us por dispatch | Frente a la física |
+|---|---|---|
+| 64 hilos lógicos, grupos de 64 | 57,3–57,4 | x3,6 |
+| 64 hilos lógicos, grupos de 256 | 74,7–74,8 | x4,7 |
+| Física (ondas de 32) | 15,9 | x1 |
+
+- Pasar de 64 a 256 cuesta x1,30, pero no todo son las barreras más anchas. La
+  versión de 64 con los índices sin simplificar (`gi / 64`, `gi % 64`) tarda
+  70,3–70,6 us, así que unos 13 us vienen de ahí y solo unos 4–5 us del resto.
+- La comparación con la física es orientativa: da otro resultado y su bucle puede
+  hacer otro número de iteraciones.
+
+#### Bucles anidados
+
+| Ruta | us por dispatch | Frente a la física |
+|---|---|---|
+| 64 hilos lógicos, grupos de 64 | 142,9–143,4 | x3,8 |
+| 64 hilos lógicos, grupos de 256 | 241,1–242,6 | x6,4 |
+| Física (ondas de 32) | 37,4–37,5 | x1 |
+
+- Pasar de 64 a 256 cuesta x1,69, más que sin anidar (x1,30). Con los índices sin
+  simplificar, la versión de 64 tarda 168–180 us, así que aquí la mayor parte de la
+  diferencia no viene de los índices. No se ha separado cuánto es por las barreras
+  más anchas y cuánto por esperar en cada bucle a la onda más lenta de las cuatro.
+
+#### Floats
+
+| Ruta | us por dispatch | Frente a la física |
+|---|---|---|
+| Floats, grupos de 64 | 26,8–26,9 | no comparable |
+| Floats, grupos de 256 | 26,1 | no comparable |
+| Floats con divergencia, grupos de 64 | 107,4–107,7 | x3,2 |
+| Floats con divergencia, grupos de 256 | 116,3–116,6 | x3,4 |
+| Floats con divergencia, física (ondas de 32) | 33,8–33,9 | x1 |
+
+- `float_wave.cso` solo calcula la suma, así que no sirve de base para `floats.hlsl`.
+- La física de divergencia calcula otro resultado y no escribe el mínimo: la
+  comparación es orientativa.
+
+</details>
 
 ## Qué demuestra un PASS
 
@@ -186,12 +257,42 @@ con redondeo dan otro número de vueltas si se suma en árbol en vez de en secue
 La emulada iguala a la secuencial en 195 985 (37 %), y la física de la RTX 4070
 SUPER a su propia referencia secuencial en 249 371 (48 %; WARP, 100 %).
 
-No cubre más de dos niveles de bucle, `return` dentro de bucles, NaN, infinitos,
-denormales, `min16float` ni la equivalencia con una consola real. Se supone que la onda lógica es
-`SV_GroupIndex / 64` y la lane `SV_GroupIndex % 64`; HLSL no garantiza que el
-hardware original reparta así los hilos.
+> [!WARNING]
+> **Qué no cubre.** No cubre más de dos niveles de bucle, `return` dentro de bucles, NaN, infinitos,
+> denormales, `min16float` ni la equivalencia con una consola real. Se supone que la onda lógica es
+> `SV_GroupIndex / 64` y la lane `SV_GroupIndex % 64`; HLSL no garantiza que el
+> hardware original reparta así los hilos.
 
-## Sensibilidad: ¿detecta barreras que faltan?
+## Detalles
+
+<details>
+<summary><b>Pruebas y shaders</b></summary>
+
+| Ruta | Shader | Para qué sirve | ¿Decide el resultado? |
+|---|---|---|---|
+| 1. Física | `prefix_wave_default.cso` (cs_6_0) | `WavePrefixSum` con la onda que elija el driver. Registra `WaveGetLaneCount`, `WaveGetLaneIndex` y un id de onda para ver dónde reinicia la suma. | No (diagnóstico) |
+| 2. Lógica de 64 | `prefix_logical64.cso` (cs_6_0) | Escaneo sobre `SV_GroupIndex` con `groupshared` y barreras en flujo uniforme. No usa intrinsics de onda. | **Sí**: PASS/FAIL y código de salida |
+| 3. Nativa | `prefix_wave_native64.cso` (cs_6_6) | `[WaveSize(64)]`, solo si el adaptador declara 64 en `[WaveLaneCountMin, WaveLaneCountMax]` y SM 6.6. | No (se informa aparte) |
+| Divergencia | `divergence_logical64.cso` (cs_6_0) | Suma y ballot de 64 lanes dentro de un `if`/`else` y un bucle divergentes, traducidos con predicados. | **Sí** |
+| Divergencia 256 | `divergence_logical256.cso` (cs_6_0, `-D GROUP_SIZE=256`) | Lo mismo con 4 ondas lógicas por grupo, cada una con otro patrón de lanes y otro número de iteraciones. | **Sí** |
+| Bucles anidados | `nested_logical64.cso` y `nested_logical256.cso` (`-D NESTED=1`) | Un bucle divergente dentro de otro, cada uno con su votación y su salida temprana. `nested_wave.cso` es su versión física. | **Sí** |
+| Divergencia física | `divergence_wave.cso` (cs_6_0, `-D PHYSICAL=1`) | El programa original con la onda del driver. Valida la referencia de CPU contra hardware. | No (diagnóstico) |
+| Floats | `float_logical64.cso` y `float_logical256.cso` (cs_6_0) | Suma exclusiva, mínimo y máximo de floats, y la suma en punto fijo. `float_wave.cso` es `WavePrefixSum` física. | **Sí** |
+| Floats con divergencia | `float_divergence_logical64.cso` y `float_divergence_logical256.cso` | Sumas y mínimos de floats dentro de ramas y de un bucle cuya salida depende de los últimos bits. `float_divergence_wave.cso` es la versión física. | **Sí** |
+
+Datos de entrada (16 384 grupos de 64; la tabla de salida muestra los dos primeros):
+
+- **Caso 0:** 64 valores iguales a 1. La CPU debe dar `e[31]=31`, `e[32]=32`, `e[63]=63`; el programa lo comprueba antes de usar la GPU.
+- **Caso 1 y resto de grupos:** enteros 0..15 generados con un LCG de semilla fija `0x5EED1234`. Es un LCG explícito, no `std::uniform_int_distribution`, para que la secuencia sea la misma con cualquier compilador.
+
+La ruta física se valida sin suponer ningún orden de lanes. La CPU agrupa los
+hilos por `(grupo, WaveReadLaneFirst(SV_GroupIndex))`, los ordena por lane
+física y recalcula la suma en ese orden.
+
+</details>
+
+<details>
+<summary><b>Sensibilidad: ¿detecta barreras que faltan?</b></summary>
 
 Medido en una RTX 4070 SUPER y en WARP (`--adapter 1`) quitando barreras de
 `prefix_logical64.hlsl`. Con solo 2 grupos y la entrada en el heap UPLOAD, la
@@ -237,72 +338,47 @@ En `float_divergence.hlsl` la GPU da FAIL 10/10 en 17 cambios con grupos de 64 y
 FAIL porque es redundante: entre esa lectura y el siguiente borrado de `gsAny` hay
 siempre otras barreras. Salir del bucle por onda individual tampoco se probó aquí.
 
-## Coste de sincronización (`--bench`)
+</details>
 
-Timestamps de GPU alrededor de 16 dispatches por intervalo, 50 repeticiones de
-calentamiento y 100 medidas, con el orden de las rutas rotando y una lista de
-comandos por repetición. En NVIDIA los
-timestamps avanzan a saltos de ~1 us aunque la frecuencia declarada sea mayor;
-por eso no se mide un solo dispatch.
+<details>
+<summary><b>Valores de referencia</b></summary>
 
-Medido en una RTX 4070 SUPER (driver 32.0.16.2124), 16 384 grupos, mediana por
-dispatch en 5 ejecuciones:
+Calculados en CPU. Las columnas "física" son lo que predice una onda de 32
+lanes, no una medición.
 
-| Ruta | us por dispatch |
-|---|---|
-| Lógica de 64 con barreras | 17,0–19,7 |
-| Lógica de 64 sin barreras (resultado incorrecto) | 11,4–12,8 |
-| Física (`WavePrefixSum`) | 25,8–28,9 |
+| gi | caso 0: entrada | caso 0: CPU | caso 0: física 32 | caso 1: entrada | caso 1: CPU | caso 1: física 32 |
+|---|---|---|---|---|---|---|
+| 0  | 1 | 0  | 0  | 13 | 0   | 0   |
+| 30 | 1 | 30 | 30 | 15 | 243 | 243 |
+| 31 | 1 | 31 | 31 | 14 | 258 | 258 |
+| 32 | 1 | 32 | **0** | 7 | 272 | **0** |
+| 33 | 1 | 33 | 1  | 14 | 279 | 7   |
+| 62 | 1 | 62 | 30 | 7  | 422 | 150 |
+| 63 | 1 | 63 | 31 | 10 | 429 | 157 |
 
-Con barreras, el dispatch tarda unas **1,5 veces** lo que sin ellas (x1,49–x1,54, entre +5,6 y +6,9 us).
+En una GPU con ondas de 32, lo esperable es: ruta física coherente con sus ondas
+pero distinta de la suma lógica (reinicia en gi = 32), ruta lógica PASS y
+comparación nativa OMITIDA si el rango de onda es [32, 32].
 
-- La base es la misma ruta sin barreras, no la física: `WavePrefixSum` sale más
-  lenta que la ruta lógica en esta GPU, y restarla daría un coste negativo.
-- La cifra incluye también las optimizaciones que el driver puede hacer al no
-  haber barreras. Es una aproximación, no el coste aislado de la instrucción.
-- El tiempo absoluto varía ~15 % con la frecuencia de la GPU; la proporción es
-  más estable. `ID3D12Device::SetStablePowerState(TRUE)` lo reduciría, pero exige
-  el modo desarrollador de Windows.
+</details>
 
-### Divergencia
+<details>
+<summary><b>Estructura del proyecto</b></summary>
 
-Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
+```
+wave64-prefix-test/
+├── CMakeLists.txt
+├── build.bat                     compila sin CMake
+├── assets/                       gráficos de este README
+├── src/main.cpp                  host D3D12 en C++17
+└── shaders/
+    ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
+    ├── divergence.hlsl           operaciones de onda dentro de ramas y bucles
+    ├── common.hlsli              datos, máscaras y tamaño de grupo compartidos
+    ├── floats.hlsl               suma, mínimo y máximo de floats
+    ├── float_divergence.hlsl     lo mismo dentro de ramas y bucles
+    └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
+                                  ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)
+```
 
-| Ruta | us por dispatch | Frente a la física |
-|---|---|---|
-| 64 hilos lógicos, grupos de 64 | 57,3–57,4 | x3,6 |
-| 64 hilos lógicos, grupos de 256 | 74,7–74,8 | x4,7 |
-| Física (ondas de 32) | 15,9 | x1 |
-
-- Pasar de 64 a 256 cuesta x1,30, pero no todo son las barreras más anchas. La
-  versión de 64 con los índices sin simplificar (`gi / 64`, `gi % 64`) tarda
-  70,3–70,6 us, así que unos 13 us vienen de ahí y solo unos 4–5 us del resto.
-- La comparación con la física es orientativa: da otro resultado y su bucle puede
-  hacer otro número de iteraciones.
-
-### Bucles anidados
-
-| Ruta | us por dispatch | Frente a la física |
-|---|---|---|
-| 64 hilos lógicos, grupos de 64 | 142,9–143,4 | x3,8 |
-| 64 hilos lógicos, grupos de 256 | 241,1–242,6 | x6,4 |
-| Física (ondas de 32) | 37,4–37,5 | x1 |
-
-- Pasar de 64 a 256 cuesta x1,69, más que sin anidar (x1,30). Con los índices sin
-  simplificar, la versión de 64 tarda 168–180 us, así que aquí la mayor parte de la
-  diferencia no viene de los índices. No se ha separado cuánto es por las barreras
-  más anchas y cuánto por esperar en cada bucle a la onda más lenta de las cuatro.
-
-### Floats
-
-| Ruta | us por dispatch | Frente a la física |
-|---|---|---|
-| Floats, grupos de 64 | 26,8–26,9 | no comparable |
-| Floats, grupos de 256 | 26,1 | no comparable |
-| Floats con divergencia, grupos de 64 | 107,4–107,7 | x3,2 |
-| Floats con divergencia, grupos de 256 | 116,3–116,6 | x3,4 |
-| Floats con divergencia, física (ondas de 32) | 33,8–33,9 | x1 |
-
-- `float_wave.cso` solo calcula la suma, así que no sirve de base para `floats.hlsl`.
-- La física de divergencia calcula otro resultado y no escribe el mínimo: la
-  comparación es orientativa.
+</details>
