@@ -104,7 +104,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** explicar lo que queda de la RTX, D24 y el trilineal sRGB
+Nada pendiente: lo que falta necesita hardware, una descarga o empezar algo grande.
 
 </td>
 <td>
@@ -513,7 +513,7 @@ interviene, frente al filtrado ideal:
 | R16 UNORM | 0 | 1,41 / 0,10 | 1,89 / 0,20 | 100 % | 1,62 / 0,15 | 1,62 / 0,14 |
 | R16 FLOAT | 0 | 1,54 / 0,16 | 2,24 / 0,28 | 100 % | 1,89 / 0,23 | 2,00 / 0,19 |
 | R32 FLOAT | 0 | 1,56 / 0,17 | 2,38 / 0,28 | 100 % | 1,89 / 0,24 | 2,01 / 0,19 |
-| RGBA8 SRGB | 1,39 | 2,79 / 0,33 | 2,89 / 0,34 | 100 %; trilineal, 99,99 % | 1,81 / 0,19 | 1,72 / 0,18 |
+| RGBA8 SRGB | 1,39 | 2,79 / 0,33 | 2,89 / 0,34 | 100 % | 1,81 / 0,19 | 1,72 / 0,18 |
 
 - **La diferencia es pequeña pero no nula:** con 8 bits para los pesos, solo el 41 % de los resultados
   bilineales y el 22 % de los trilineales de la RTX son iguales al ideal (menos aún en sRGB).
@@ -523,7 +523,8 @@ interviene, frente al filtrado ideal:
   niveles, luego entre columnas y al final entre filas. Los UNORM se suman con 16 bits; los
   flotantes, alineados al mayor exponente de cada nivel con 4 bits de más, y los empates van arriba.
 - **sRGB:** la RTX usa una tabla con 8 bits de mantisa que se aparta hasta 0,43 códigos de la fórmula;
-  WARP, 0,000. En el trilineal quedan sin explicar un 0,01 % de las muestras.
+  WARP, 0,000. Si interviene algún texel de 0,125 o más, la suma no conserva nada por debajo de 2^-18. Se
+  comprobó aparte con otras 12 texturas, casi todas oscuras: 15,7 millones de muestras, todas idénticas.
 
 **Qué da PASS:** no pasar de 4/256 en ninguna combinación, un margen propio. Las 15 combinaciones de
 formato y filtro pasan en la RTX y en WARP: 100 ejecuciones iguales en la GPU y 3 en WARP, con 0
@@ -531,7 +532,7 @@ errores y 0 avisos de la capa de depuración. Al elegir un solo nivel no cuentan
 de 1/256 del empate, donde WARP y la RTX toman niveles distintos.
 
 De 17 errores a propósito (14 en la referencia y 3 en el shader), los 17 dan FAIL en los dos
-adaptadores. Otros 17 en el modelo de la RTX, como cambiar un redondeo o un bit, bajan todos del 100 %.
+adaptadores. Otros 25 en el modelo de la RTX, como cambiar un redondeo o un bit, bajan todos del 100 %.
 
 > [!NOTE]
 > Solo texturas cuadradas de lado potencia de dos, valores positivos, un canal y LOD explícito. No se
@@ -743,11 +744,12 @@ Pasos máximos frente al ideal:
   `<=`, `=` y `>`, aunque la segunda pasada se aparte poquísimo de la primera.
 
 **Cómo lo hace la RTX, bit a bit.** El programa compara cada resultado con un modelo ajustado a lo que
-devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 20 de mezcla, D16 y D32; en D24,
-en el 99,91 %:
+devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 20 de mezcla y las 3 de
+profundidad:
 
 - **A enteros:** trunca el valor a 4 bits más que el formato y de ahí va al más cercano, con los empates hacia
   abajo. El alfa de 2 bits sale del código de 10, y en sRGB usa una tabla de 255 umbrales.
+- **D24:** lo exacto sería `z·2^24 - z`, redondeado. Hasta 0,5, la `z` que se resta va truncada a 4 bits.
 - **Mezcla en enteros:** primero convierte el color y el alfa al formato, y luego mezcla con enteros
   redondeando. Por eso con alfa se aparta hasta 1,35 pasos.
 - **Mezcla en sRGB:** codifica el color a 8 bits, lo vuelve a leer con su tabla, mezcla con flotantes de 16 bits
@@ -761,8 +763,8 @@ ejemplo, con alfa en RGBA8 coincide en el 84 %.
 **Qué da PASS:** 0,6 pasos en los formatos enteros, truncar en los flotantes, los NaN donde tocan, la
 profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. La RTX pasa las 45 filas y
 WARP, 41. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
-depuración. De 29 errores a propósito se detectan 28; el otro solo cambia una columna informativa. Otros 19
-en el modelo de la RTX bajan todos del 100 % en alguna fila.
+depuración. De 29 errores a propósito se detectan 28; el otro solo cambia una columna informativa. De
+otros 31 en el modelo de la RTX, 30 bajan del 100 % en alguna fila; el otro da siempre lo mismo.
 
 > [!NOTE]
 > No se miran el estarcido, el ditherizado, la mezcla con varias salidas ni lógica. No se sabe

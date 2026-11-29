@@ -96,6 +96,12 @@ uint32_t NvidiaUnorm(double v, int bits) {
     return static_cast<uint32_t>(std::ceil(std::floor(v * scale) * ((1 << bits) - 1) / scale - 0.5));
 }
 
+// D24 sería z * 2^24 - z, redondeado; hasta 0,5, la z que se resta va truncada a 4 bits.
+uint32_t NvidiaDepth(double z, int bits) {
+    if (bits != 24) return NvidiaUnorm(z, bits);
+    return static_cast<uint32_t>(std::floor(z * 16777216 - (z > 0.5 ? z : std::floor(z * 16) / 16) + 0.5));
+}
+
 struct SrgbTables {
     double read[256];      // lo que da cada código al leerlo
     double write[2][255];  // a partir de qué valor se guarda el código siguiente, en el color y en el alfa
@@ -187,7 +193,7 @@ void OutputColor(UINT n, UINT flags, float out[4]) {
 
 float OutputDepth(UINT n, UINT pass) {
     const uint32_t d = Hash(n ^ 0x5bd1e995u);
-    const float z = static_cast<float>(d & 0xFFFF) / 65536;
+    const float z = (d >> 31) ? static_cast<float>((d & 0x7FFFFF) | 0x800000) / static_cast<float>(1u << (24 + ((d >> 23) & 7))) : static_cast<float>(d & 0xFFFF) / 65536;
     if (pass == 0) return z;
     return std::clamp(z + (static_cast<float>((d >> 16) % 9) - 4) / static_cast<float>(1u << (10 + (d >> 20) % 16)), 0.0f, 1.0f);
 }
@@ -590,7 +596,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                 } else {
                     const double scaled = static_cast<double>(z) * ((1 << d.bits) - 1);
                     equal += code == std::floor(scaled + 0.5);
-                    rtx += code == NvidiaUnorm(z, d.bits);
+                    rtx += code == NvidiaDepth(z, d.bits);
                     worst = std::max(worst, std::abs(code - scaled));
                 }
             }

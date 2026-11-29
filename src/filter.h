@@ -148,6 +148,7 @@ FilterSum FilterOnCpu(const FilterTexture& tex, FilterKind kind, D3D12_TEXTURE_A
     const FilterFormat& f = *tex.format;
     int64_t integers = 128;  // UNORM: enteros de 16 bits, con el redondeo
     double sum = 0;          // flotantes
+    int highest = -1000;     // el mayor exponente de los dos niveles
     for (int k = 0; k < 2; ++k) {
         const int total = k == 0 ? 256 - rtxBetween : rtxBetween;
         if (total == 0) continue;
@@ -163,6 +164,7 @@ FilterSum FilterOnCpu(const FilterTexture& tex, FilterKind kind, D3D12_TEXTURE_A
             used[j] = &texel(level, (x >> 8) + (j & 1), (y >> 8) + (j >> 1));
             if (split[j] > 0) largest = std::max(largest, used[j]->exponent);
         }
+        highest = std::max(highest, largest);
         // Los flotantes de un nivel se alinean a su mayor exponente, truncando.
         const double quantum = largest == -1000 ? 1 : std::ldexp(1.0, largest - f.keptBits);
         for (int j = 0; j < 4; ++j) {
@@ -175,6 +177,8 @@ FilterSum FilterOnCpu(const FilterTexture& tex, FilterKind kind, D3D12_TEXTURE_A
         r.nvidia = static_cast<float>(static_cast<double>(integers >> 8) / 65535.0);
         return r;
     }
+    // En sRGB, con algún texel de 0,125 o más la suma no conserva nada por debajo de 2^-18.
+    if (f.format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && highest >= -3) sum = std::ldexp(std::floor(std::ldexp(sum, 18)), -18);
     if (sum == 0) return r;
     const double ulp = std::ldexp(1.0, std::max(Exponent(sum), f.minExponent) - f.resultBits);
     r.nvidia = static_cast<float>(std::floor(sum / ulp + 0.5) * ulp);  // los empates, hacia arriba

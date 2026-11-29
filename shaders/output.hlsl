@@ -57,9 +57,10 @@ Out main(float4 pos : SV_Position)
     // Barrido: todos los flotantes de 11 bits de mantisa, de 2^-14 a 1.
     if (gFlags & 0x400) o.color = asfloat(0x38800000u + min(n, 28672u) * 4096);
 #if DEPTH
-    // La segunda pasada repite la profundidad de la primera o se aparta muy poco.
+    // La mitad en 16 bits y la mitad con toda la mantisa, de 2^-8 a 1. La segunda pasada repite la
+    // profundidad de la primera o se aparta muy poco.
     const uint d = Hash(n ^ 0x5bd1e995u);
-    o.depth = float(d & 0xFFFF) / 65536;
+    o.depth = (d >> 31) ? float((d & 0x7FFFFF) | 0x800000) / (1u << (24 + ((d >> 23) & 7))) : float(d & 0xFFFF) / 65536;
     if (pass > 0) o.depth = saturate(o.depth + (float((d >> 16) % 9) - 4) / (1u << (10 + (d >> 20) % 16)));
 #endif
     return o;

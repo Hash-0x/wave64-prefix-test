@@ -108,7 +108,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** explain what is left of the RTX, D24 and sRGB trilinear
+Nothing pending: what is left needs hardware, a download or starting something big.
 
 </td>
 <td>
@@ -517,7 +517,7 @@ involved, against ideal filtering:
 | R16 UNORM | 0 | 1.41 / 0.10 | 1.89 / 0.20 | 100% | 1.62 / 0.15 | 1.62 / 0.14 |
 | R16 FLOAT | 0 | 1.54 / 0.16 | 2.24 / 0.28 | 100% | 1.89 / 0.23 | 2.00 / 0.19 |
 | R32 FLOAT | 0 | 1.56 / 0.17 | 2.38 / 0.28 | 100% | 1.89 / 0.24 | 2.01 / 0.19 |
-| RGBA8 SRGB | 1.39 | 2.79 / 0.33 | 2.89 / 0.34 | 100%; trilinear, 99.99% | 1.81 / 0.19 | 1.72 / 0.18 |
+| RGBA8 SRGB | 1.39 | 2.79 / 0.33 | 2.89 / 0.34 | 100% | 1.81 / 0.19 | 1.72 / 0.18 |
 
 - **The difference is small but not zero:** with 8 bits for the weights, only 41% of the RTX's
   bilinear results and 22% of its trilinear ones equal the ideal (even fewer in sRGB).
@@ -527,7 +527,8 @@ involved, against ideal filtering:
   levels, then between columns and finally between rows. UNORM values are summed with 16 bits;
   floats, aligned to the largest exponent of each level with 4 extra bits, and ties go up.
 - **sRGB:** the RTX uses a table with 8 mantissa bits that is up to 0.43 codes away from the formula;
-  WARP, 0.000. In trilinear, 0.01% of the samples remain unexplained.
+  WARP, 0.000. If any texel of 0.125 or more takes part, the sum keeps nothing below 2^-18. This was checked
+  separately with another 12 textures, most of them dark: 15.7 million samples, all identical.
 
 **What gives PASS:** staying within 4/256 in every combination, a margin of our own. All 15 combinations
 of format and filter pass on the RTX and on WARP: 100 identical runs on the GPU and 3 on WARP, with 0
@@ -535,7 +536,7 @@ debug layer errors and 0 warnings. When choosing a single level, samples closer 
 do not count, since WARP and the RTX take different levels there.
 
 Out of 17 deliberate errors (14 in the reference and 3 in the shader), all 17 give FAIL on both
-adapters. Another 17 in the RTX model, such as changing a rounding or a bit, all drop below 100%.
+adapters. Another 25 in the RTX model, such as changing a rounding or a bit, all drop below 100%.
 
 > [!NOTE]
 > Only square power-of-two textures, positive values, one channel and explicit LOD. BC textures with
@@ -747,12 +748,13 @@ Maximum steps from the ideal:
   `=` and `>`, even though the second pass is extremely close to the first.
 
 **How the RTX does it, bit by bit.** The program compares each result with a model fitted to what it
-returns. It matches in 100% of the pixels in the 16 format rows, the 20 blending ones, D16 and D32; in D24,
-in 99.91%:
+returns. It matches in 100% of the pixels in the 16 format rows, the 20 blending ones and the 3 depth
+ones:
 
 - **To integers:** it truncates the value to 4 bits more than the format and from there goes to the nearest
   one, with ties going down. The 2-bit alpha comes from the 10-bit code, and in sRGB it uses a table of
   255 thresholds.
+- **D24:** the exact value would be `z·2^24 - z`, rounded. Up to 0.5, the subtracted `z` is truncated to 4 bits.
 - **Integer blending:** it first converts color and alpha to the format, and then blends with integers,
   rounding. That is why it is up to 1.35 steps away with alpha.
 - **sRGB blending:** it encodes the color to 8 bits, reads it back with its table, blends with 16-bit floats
@@ -767,8 +769,8 @@ example, with alpha in RGBA8 it matches in 84%.
 **What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth,
 blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 45 rows and WARP, 41. It
 is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 29
-deliberate errors 28 are detected; the other one only changes an informative column. Another 19 in the RTX
-model all drop below 100% in some row.
+deliberate errors 28 are detected; the other one only changes an informative column. Out of another
+31 in the RTX model, 30 drop below 100% in some row; the other one always gives the same.
 
 > [!NOTE]
 > Stencil, dithering, and blending with several outputs or logic are not looked at. How AMD
