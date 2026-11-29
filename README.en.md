@@ -91,7 +91,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 | Hypothesis | Status | What is known |
 |:--|:--|:--|
 | **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
-| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6; with a copy queue, uploading textures does not slow the GPU |
+| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU |
 | **H3.** The problem is resource fidelity (textures, DCC, BCPack) | ⚪ Not started | — |
 
 ## What is left
@@ -105,7 +105,7 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 <tr valign="top">
 <td>
 
-- [ ] **Next:** H2 with textures the shader really reads
+- [ ] **Next:** H2 reading from disk
 
 </td>
 <td>
@@ -119,7 +119,6 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 
 - [ ] Translate from RDNA 2 binaries
 - [ ] Image conformance
-- [ ] H2: reading from disk
 - [ ] H3: resource fidelity
 
 </td>
@@ -163,7 +162,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
   --bench       measures GPU times after the test; does not change the exit code
-  --stream      instead of the tests, measures memory and streaming (H2); half a minute
+  --stream      instead of the tests, measures memory and streaming (H2); about 40 s
 ```
 
 | Code | Meaning |
@@ -187,7 +186,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 52 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 53 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -319,46 +318,69 @@ Median per dispatch of 1,048,576 threads, over 5 runs:
 ## H2: memory and streaming
 
 `--stream` measures what changes when going from a console's unified memory to VRAM behind
-PCIe. The figures come from three runs on the RTX 4070 SUPER (PCIe 4.0 x16).
+PCIe. The figures come from the RTX 4070 SUPER (PCIe 4.0 x16), without the debug
+layer: six runs for dynamic data and three for textures.
 
 **Dynamic data.** The same shader reads 4 MB of new data in each dispatch:
 
 | Where it reads from | us per dispatch (p50) | p99 | vs. VRAM |
 |---|---|---|---|
 | VRAM, already resident | 16.4 | 17.4 | x1 |
-| CPU memory, over PCIe | 321.5–322.6 | 338.9–384.0 | **x19.6** |
-| CPU memory, copied to VRAM first | 189.4–190.5 | 192.5–201.7 | x11.6 |
+| CPU memory, over PCIe | 321.5–322.6 | 338.9–384.0 | **x19.6–19.7** |
+| CPU memory, copied to VRAM first | 189.4–190.5 | 191.5–201.7 | x11.6 |
 | VRAM written by the CPU (`GPU_UPLOAD`) | not measured | — | Resizable BAR is disabled |
 
-**Textures.** Each frame uploads 64 KB tiles to a 64 MB texture while the GPU runs 70
-divergence dispatches. Times in milliseconds:
+**Textures.** Each frame uploads 64 KB tiles to a texture with 64 slices of 4 MB, a shader reads
+16 slices (64 MB) and the GPU runs 70 divergence dispatches. It reads what was just uploaded,
+with three policies:
 
-| MB per frame | Queue | GPU p50, physical load | GPU p50, emulated load | Frame p50 / p99, physical | Frame p50 / p99, emulated |
+- **Direct:** the copy goes in the same queue as the read, right before it.
+- **Copy, same frame:** the copy goes in a separate queue and the main one waits for it to finish.
+- **Copy, next frame:** the same, but it reads what the previous frame uploaded.
+
+Times in milliseconds. GPU time does not include the wait for the copy queue; frame time does:
+
+| MB per frame | Policy | GPU p50, physical load | GPU p50, emulated load | Frame p50 / p99, physical | Frame p50 / p99, emulated |
 |---|---|---|---|---|---|
-| 0 | — | 1.12–1.13 | 4.04–4.05 | 1.1 / 1.3–1.4 | 4.1 / 4.2–4.3 |
-| 4 | direct | 1.30 | 4.22–4.23 | 1.3 / 1.4–1.5 | 4.2 / 4.4–4.5 |
-| 16 | direct | 1.81–1.82 | 4.75 | 1.8 / 2.2 | 4.8 / 5.0–5.1 |
-| 64 | direct | 3.88–3.91 | 6.85–6.87 | 5.4 / 6.3–7.1 | 6.9 / 7.4–8.5 |
-| 4 | copy | 1.13 | 4.05–4.06 | 1.1 / 1.3–1.4 | 4.1 / 4.2–4.3 |
-| 16 | copy | 1.13 | 4.05–4.06 | 1.4–1.6 / 2.1–2.7 | 4.1 / 4.2–4.3 |
-| 64 | copy | 1.13 | 4.04–4.05 | 5.4 / 7.0–7.3 | 5.4 / 6.6–8.3 |
+| 0 | — | 1.36–1.37 | 4.29 | 1.4 / 1.5–1.6 | 4.3 / 4.5–4.6 |
+| 4 | direct | 1.56–1.57 | 4.49 | 1.6 / 1.8 | 4.5 / 4.7–4.8 |
+| 16 | direct | 2.09–2.13 | 5.02 | 2.1 / 2.4–3.3 | 5.0 / 5.2–5.3 |
+| 64 | direct | 4.19–4.20 | 7.16–7.18 | 5.4–5.5 / 7.1–7.8 | 7.2 / 7.7–9.2 |
+| 4 | copy, same frame | 1.37 | 4.29 | 1.4 / 1.5–1.6 | 4.3 / 4.5–4.6 |
+| 16 | copy, same frame | 1.38 | 4.29 | 1.4 / 1.8–2.0 | 4.3 / 4.5–4.7 |
+| 64 | copy, same frame | 1.36 | 4.29 | 5.4–5.5 / 7.1–7.2 | 5.4 / 7.1–7.6 |
+| 4 | copy, next frame | 1.37 | 4.29–4.30 | 1.4 / 1.5–1.6 | 4.3 / 4.5–4.6 |
+| 16 | copy, next frame | 1.38 | 4.29–4.30 | 1.4–1.5 / 1.8–2.6 | 4.3 / 4.4–4.5 |
+| 64 | copy, next frame | 1.38–1.39 | 4.30–4.31 | 5.4–5.5 / 6.9–8.1 | 5.4 / 7.2–8.0 |
 
-- **The GPU:** on the direct queue each MB costs about 0.04 ms (23 GB/s). On the copy queue,
-  the GPU time of the load does not change, and neither does its p99.
-- **The frame:** with 64 MB the CPU is the limit, taking about 5 ms to write the data. That is
-  where spikes appear: the p99 reaches 1.1–1.5 times the p50, and 1.9 with 16 MB on the copy one.
+- **The GPU:** on the direct queue each MB costs about 0.04 ms (23 GB/s). On the copy queue, GPU
+  time goes up by at most 0.03 ms, even though the shader reads what was just uploaded.
+- **Waiting one more frame makes no difference:** with three frames in flight, reading in the same
+  frame or in the next gives the same times at these sizes.
+- **The frame:** with 64 MB the CPU is the limit, taking about 5.4 ms to write the data. That is
+  where spikes appear: the p99 reaches 1.1–1.5 times the p50 (up to 1.7 with 16 MB and the physical load).
 - **Compared with H1:** emulating divergence adds 2.9 ms to this frame; uploading 64 MB on the
-  direct queue, 2.8 ms; on the copy queue, nothing on the GPU.
+  direct queue, 2.8–2.9 ms; on the copy queue, almost nothing on the GPU.
 - **Conclusion so far:** with a copy queue, streaming does not dominate. What would is a literal
   translation of "the CPU writes and the GPU reads", normal with unified memory.
 
-Each run reads the texture back and checks the tiles (0 wrong in all of them). Three
-deliberate errors give FAIL, but sharing the upload buffer across frames in flight is not
-detected with the copy queue and few MB: the copy finishes before it is overwritten.
+**How it is checked.** The shader sums each tile it reads and the CPU compares, frame by frame,
+with what it should see: 8,417,280 tiles per run and 0 wrong in all four, one of them with the
+debug layer (0 errors and 0 warnings). Out of nine deliberate errors:
+
+- Five in the data (tiles transposed, not copied, holding old data, or a shifted range or source)
+  fail in all 18 combinations that upload data.
+- Reading before the copy finishes, by removing the wait or by reading one frame earlier, fails
+  with 16 and 64 MB; with 4 MB the copy finishes before the read.
+- Sharing the upload buffer across frames always fails on the direct queue. On the copy queue it
+  is not always visible: the copy finishes before the CPU overwrites it.
+- Removing the wait in "next frame" is not visible at this speed. Repeating each copy six times so
+  that it outlasts the frame, it is; and so is the shared buffer, in all combinations.
 
 > [!NOTE]
-> It is synthetic: the shader does not read those textures, there is no disk or decompression,
-> and the frame is short. It was not run on WARP, where measuring PCIe would make no sense.
+> It is synthetic: the shader reads with `Load`, without filtering, mips or compressed textures;
+> there is no disk or decompression, and the frame is short. It was not run on WARP, where
+> measuring PCIe would make no sense.
 
 ## What a PASS proves
 
@@ -579,6 +601,7 @@ wave64-prefix-test/
     ├── floats.hlsl               sum, minimum and maximum of floats
     ├── float_divergence.hlsl     the same inside branches and loops
     ├── specials.hlsl             NaN, infinities, denormals and 16 bits
+    ├── stream_read.hlsl          H2 texture reads
     └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
                                   path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
 ```

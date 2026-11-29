@@ -1,17 +1,21 @@
 // H2: ¿cuánto pesan la memoria y el streaming por PCIe? Se incluye desde main.cpp (--stream).
 //
 // 1. Datos dinámicos: el mismo shader lee su entrada de 4 MB desde distintos sitios.
-// 2. Texturas: cada fotograma sube teselas de 64 KB a una textura de 64 MB, por la cola
-//    directa o por la de copia, mientras la GPU ejecuta una carga fija. Al final se relee
-//    la textura y se comprueba tesela a tesela.
+// 2. Texturas: cada fotograma sube teselas de 64 KB a una textura de 64 capas de 4 MB, un
+//    shader lee 16 capas y la GPU ejecuta una carga fija. El shader suma cada tesela que
+//    lee y la CPU comprueba, fotograma a fotograma, que veía el contenido correcto.
 #pragma once
 
-constexpr UINT kTexSize    = 4096;   // RGBA8: 64 MB
-constexpr UINT kTileSide   = 128;    // 128 x 128 x 4 = 64 KB
-constexpr UINT kTileBytes  = kTileSide * kTileSide * 4;
-constexpr UINT kTilesPerRow = kTexSize / kTileSide;
-constexpr UINT kNumTiles   = kTilesPerRow * kTilesPerRow;
-constexpr UINT kInFlight   = 3;
+constexpr UINT kSliceSide     = 1024;  // RGBA8: 4 MB por capa
+constexpr UINT kSlices        = 64;    // debe coincidir con stream_read.hlsl
+constexpr UINT kReadSlices    = 16;    // 64 MB leídos por fotograma
+constexpr UINT kTileSide      = 128;   // 128 x 128 x 4 = 64 KB
+constexpr UINT kTileBytes     = kTileSide * kTileSide * 4;
+constexpr UINT kTilesPerRow   = kSliceSide / kTileSide;
+constexpr UINT kTilesPerSlice = kTilesPerRow * kTilesPerRow;
+constexpr UINT kReadTiles     = kReadSlices * kTilesPerSlice;
+constexpr UINT kPatterns      = 1024;  // 64 MB de contenidos posibles
+constexpr UINT kInFlight      = 3;
 
 double Percentile(std::vector<double> v, double p) {
     std::sort(v.begin(), v.end());
@@ -139,15 +143,65 @@ void RunPlacement(Gpu& g, const fs::path& shaderDir, const std::vector<uint32_t>
 
 // ------------------------------------------------------------ 2. texturas
 
-struct StreamStats {
-    double gpu50, gpu99, cpu50, cpu99;
-    size_t badTiles;
+enum class Policy { Direct, CopySameFrame, CopyNextFrame };
+
+struct Patterns {
+    std::vector<uint8_t>  bytes;  // kPatterns teselas
+    std::vector<uint32_t> sums;
 };
 
-StreamStats RunStream(Gpu& g, ID3D12PipelineState* pso, UINT dispatches, UINT tilesPerFrame, bool copyQueue,
-                      const std::vector<uint8_t>& source) {
+// Suma de control de una tesela. Debe coincidir con stream_read.hlsl.
+uint32_t TileSum(const uint8_t* tile) {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < kTileSide * kTileSide; ++i) {
+        uint32_t word;
+        std::memcpy(&word, tile + i * 4, 4);
+        sum += word ^ (i * 0x9E3779B1u);
+    }
+    return sum;
+}
+
+Patterns MakePatterns() {
+    Patterns p{std::vector<uint8_t>(static_cast<size_t>(kPatterns) * kTileBytes), std::vector<uint32_t>(kPatterns)};
+    for (size_t i = 0; i < p.bytes.size(); i += 4) {
+        const uint32_t h = Hash(static_cast<uint32_t>(i));
+        std::memcpy(p.bytes.data() + i, &h, 4);
+    }
+    for (uint32_t k = 0; k < kPatterns; ++k) p.sums[k] = TileSum(p.bytes.data() + static_cast<size_t>(k) * kTileBytes);
+    return p;
+}
+
+struct StreamStats {
+    double gpu50, gpu99, cpu50, cpu99;
+    size_t badTiles, checkedTiles;
+};
+
+ComPtr<ID3D12RootSignature> CreateStreamRootSignature(ID3D12Device* dev) {
+    D3D12_DESCRIPTOR_RANGE range{};
+    range.RangeType      = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    range.NumDescriptors = 1;
+    D3D12_ROOT_PARAMETER params[3] = {};
+    params[0].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    params[1].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    params[1].Constants.Num32BitValues            = 1;
+    params[2].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[2].DescriptorTable.NumDescriptorRanges = 1;
+    params[2].DescriptorTable.pDescriptorRanges   = &range;
+    D3D12_ROOT_SIGNATURE_DESC desc{};
+    desc.NumParameters = 3;
+    desc.pParameters   = params;
+    ComPtr<ID3DBlob> blob, error;
+    Check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &error), "D3D12SerializeRootSignature");
+    ComPtr<ID3D12RootSignature> root;
+    Check(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root)), "CreateRootSignature");
+    return root;
+}
+
+StreamStats RunStream(Gpu& g, ID3D12PipelineState* load, UINT dispatches, ID3D12RootSignature* readRoot,
+                      ID3D12PipelineState* readPso, UINT slicesPerFrame, Policy policy, const Patterns& patterns) {
     constexpr UINT kWarmup = 60, kFrames = 400;
     ID3D12Device* dev = g.device.Get();
+    const bool copyQueue = policy != Policy::Direct;
 
     ComPtr<ID3D12CommandQueue> copy;
     D3D12_COMMAND_QUEUE_DESC qd{};
@@ -163,25 +217,44 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* pso, UINT dispatches, UINT ti
     hp.VisibleNodeMask  = 1;
     D3D12_RESOURCE_DESC td{};
     td.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    td.Width            = kTexSize;
-    td.Height           = kTexSize;
-    td.DepthOrArraySize = 1;
+    td.Width            = kSliceSide;
+    td.Height           = kSliceSide;
+    td.DepthOrArraySize = static_cast<UINT16>(kSlices);
     td.MipLevels        = 1;
-    td.Format           = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.Format           = DXGI_FORMAT_R8G8B8A8_TYPELESS;
     td.SampleDesc.Count = 1;
     ComPtr<ID3D12Resource> texture;
     Check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                        IID_PPV_ARGS(&texture)),
           "CreateCommittedResource (textura)");
+    D3D12_DESCRIPTOR_HEAP_DESC dh{};
+    dh.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    dh.NumDescriptors = 1;
+    dh.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    ComPtr<ID3D12DescriptorHeap> descriptors;
+    Check(dev->CreateDescriptorHeap(&dh, IID_PPV_ARGS(&descriptors)), "CreateDescriptorHeap");
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format                   = DXGI_FORMAT_R8G8B8A8_UINT;
+    sv.ViewDimension            = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+    sv.Shader4ComponentMapping  = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2DArray.MipLevels = 1;
+    sv.Texture2DArray.ArraySize = kSlices;
+    dev->CreateShaderResourceView(texture.Get(), &sv, descriptors->GetCPUDescriptorHandleForHeapStart());
+
     auto output = CreateBuffer(dev, sizeof(Record) * kNumElems, D3D12_HEAP_TYPE_DEFAULT,
                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+    constexpr UINT64 kSumBytes = kReadTiles * sizeof(uint32_t);
+    auto zeros = CreateBuffer(dev, kSumBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
 
+    const UINT tilesPerFrame = slicesPerFrame * kTilesPerSlice;
+    const D3D12_RANGE noRead{0, 0};
     struct Frame {
         ComPtr<ID3D12CommandAllocator>    directAlloc, copyAlloc;
         ComPtr<ID3D12GraphicsCommandList> directList, copyList;
-        ComPtr<ID3D12Resource>            upload;
+        ComPtr<ID3D12Resource>            upload, sums, sumsRead;
         uint8_t*                          mapped     = nullptr;
         UINT64                            fenceValue = 0;
+        std::vector<int64_t>              expected;  // contenido de cada tesela leída; -1 = nunca escrita
     } frames[kInFlight];
     for (auto& f : frames) {
         Check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&f.directAlloc)), "CreateCommandAllocator");
@@ -190,9 +263,10 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* pso, UINT dispatches, UINT ti
         Check(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, f.copyAlloc.Get(), nullptr, IID_PPV_ARGS(&f.copyList)), "CreateCommandList");
         Check(f.directList->Close(), "Close");
         Check(f.copyList->Close(), "Close");
-        f.upload = CreateBuffer(dev, std::max<UINT64>(1, tilesPerFrame) * kTileBytes, D3D12_HEAP_TYPE_UPLOAD,
-                                D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
-        const D3D12_RANGE noRead{0, 0};
+        f.upload   = CreateBuffer(dev, std::max<UINT64>(1, tilesPerFrame) * kTileBytes, D3D12_HEAP_TYPE_UPLOAD,
+                                  D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        f.sums     = CreateBuffer(dev, kSumBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+        f.sumsRead = CreateBuffer(dev, kSumBytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
         Check(f.upload->Map(0, &noRead, reinterpret_cast<void**>(&f.mapped)), "Map (subida)");
     }
 
@@ -212,25 +286,45 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* pso, UINT dispatches, UINT ti
         Check(fence->SetEventOnCompletion(value, g.fenceEvent), "SetEventOnCompletion");
         WaitForSingleObject(g.fenceEvent, INFINITE);
     };
-    // Contenido de una tesela: un trozo del bloque aleatorio que depende del fotograma.
-    auto offsetOf = [&](UINT frame, UINT tile) {
-        return (static_cast<size_t>(Hash(frame * 4099u + tile)) % (source.size() / 256)) * 256 % (source.size() - kTileBytes);
+    auto transition = [](ID3D12GraphicsCommandList* list, ID3D12Resource* r, UINT sub, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource   = r;
+        b.Transition.Subresource = sub;
+        b.Transition.StateBefore = before;
+        b.Transition.StateAfter  = after;
+        list->ResourceBarrier(1, &b);
     };
-    auto recordCopies = [&](ID3D12GraphicsCommandList* list, const Frame& f, UINT first) {
+    auto recordCopies = [&](ID3D12GraphicsCommandList* list, const Frame& f, UINT firstSlice) {
         for (UINT i = 0; i < tilesPerFrame; ++i) {
-            const UINT tile = (first + i) % kNumTiles;
+            const UINT slice = (firstSlice + i / kTilesPerSlice) % kSlices, tile = i % kTilesPerSlice;
             D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-            dst.pResource = texture.Get();
-            dst.Type      = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-            src.pResource = f.upload.Get();
-            src.Type      = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            dst.pResource        = texture.Get();
+            dst.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            dst.SubresourceIndex = slice;
+            src.pResource        = f.upload.Get();
+            src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
             src.PlacedFootprint.Offset    = static_cast<UINT64>(i) * kTileBytes;
-            src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, kTileSide, kTileSide, 1, kTileSide * 4};
+            src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_TYPELESS, kTileSide, kTileSide, 1, kTileSide * 4};
             list->CopyTextureRegion(&dst, (tile % kTilesPerRow) * kTileSide, (tile / kTilesPerRow) * kTileSide, 0, &src, nullptr);
         }
     };
 
-    std::vector<int64_t> lastFrame(kNumTiles, -1);
+    StreamStats s{};
+    auto verify = [&](Frame& f) {
+        if (f.expected.empty()) return;
+        const uint32_t* got = nullptr;
+        Check(f.sumsRead->Map(0, nullptr, reinterpret_cast<void**>(const_cast<uint32_t**>(&got))), "Map (sumas)");
+        for (UINT t = 0; t < kReadTiles; ++t) {
+            if (f.expected[t] < 0) continue;
+            ++s.checkedTiles;
+            s.badTiles += got[t] != patterns.sums[static_cast<size_t>(f.expected[t])];
+        }
+        f.sumsRead->Unmap(0, &noRead);
+        f.expected.clear();
+    };
+
+    std::vector<int64_t> content(static_cast<size_t>(kSlices) * kTilesPerSlice, -1);
     std::vector<double> cpuMs;
     LARGE_INTEGER qpf, previous{};
     QueryPerformanceFrequency(&qpf);
@@ -238,60 +332,86 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* pso, UINT dispatches, UINT ti
         Frame& f = frames[n % kInFlight];
         waitFor(directFence.Get(), f.fenceValue);
         waitFor(copyFence.Get(), f.fenceValue);
+        verify(f);
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
         if (n > kWarmup)
             cpuMs.push_back(static_cast<double>(now.QuadPart - previous.QuadPart) * 1e3 / static_cast<double>(qpf.QuadPart));
         previous = now;
 
-        const UINT first = static_cast<UINT>(static_cast<UINT64>(n) * tilesPerFrame % kNumTiles);
+        // Se escriben las capas siguientes a las del fotograma anterior. Con «fotograma
+        // siguiente» se leen las 16 anteriores a estas; si no, las 16 que acaban en estas.
+        const UINT firstWrite = static_cast<UINT>(static_cast<UINT64>(n) * slicesPerFrame % kSlices);
+        const UINT lastRead   = firstWrite + (policy == Policy::CopyNextFrame ? 0 : slicesPerFrame);
+        const UINT firstRead  = (lastRead + kSlices - kReadSlices) % kSlices;
+        auto snapshot = [&] {
+            f.expected.resize(kReadTiles);
+            for (UINT t = 0; t < kReadTiles; ++t)
+                f.expected[t] = content[static_cast<size_t>((firstRead + t / kTilesPerSlice) % kSlices) * kTilesPerSlice + t % kTilesPerSlice];
+        };
+        if (policy == Policy::CopyNextFrame) snapshot();
         for (UINT i = 0; i < tilesPerFrame; ++i) {
-            const UINT tile = (first + i) % kNumTiles;
-            std::memcpy(f.mapped + static_cast<size_t>(i) * kTileBytes, source.data() + offsetOf(n, tile), kTileBytes);
-            lastFrame[tile] = n;
+            const UINT pattern = Hash(n * 4099u + i) % kPatterns;
+            std::memcpy(f.mapped + static_cast<size_t>(i) * kTileBytes,
+                        patterns.bytes.data() + static_cast<size_t>(pattern) * kTileBytes, kTileBytes);
+            content[static_cast<size_t>((firstWrite + i / kTilesPerSlice) % kSlices) * kTilesPerSlice + i % kTilesPerSlice] = pattern;
         }
+        if (policy != Policy::CopyNextFrame) snapshot();
 
         const UINT64 value = n + 1;
         if (copyQueue) {
             Check(f.copyAlloc->Reset(), "Reset");
             Check(f.copyList->Reset(f.copyAlloc.Get(), nullptr), "Reset");
-            recordCopies(f.copyList.Get(), f, first);
+            recordCopies(f.copyList.Get(), f, firstWrite);
             Check(f.copyList->Close(), "Close");
             ID3D12CommandList* lists[] = {f.copyList.Get()};
             copy->ExecuteCommandLists(1, lists);
-            // El fotograma usa lo que se subió en el anterior, como un sistema de streaming real.
-            if (n > 0) Check(g.queue->Wait(copyFence.Get(), n), "Wait");
         }
         Check(copy->Signal(copyFence.Get(), value), "Signal");
+        if (policy == Policy::CopySameFrame) Check(g.queue->Wait(copyFence.Get(), value), "Wait");
+        if (policy == Policy::CopyNextFrame && n > 0) Check(g.queue->Wait(copyFence.Get(), value - 1), "Wait");
 
+        ID3D12GraphicsCommandList* list = f.directList.Get();
         Check(f.directAlloc->Reset(), "Reset");
-        Check(f.directList->Reset(f.directAlloc.Get(), pso), "Reset");
-        f.directList->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * n);
-        if (!copyQueue && tilesPerFrame > 0) {
-            D3D12_RESOURCE_BARRIER b{};
-            b.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            b.Transition.pResource   = texture.Get();
-            b.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
-            b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-            f.directList->ResourceBarrier(1, &b);
-            recordCopies(f.directList.Get(), f, first);
-            std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
-            f.directList->ResourceBarrier(1, &b);
+        Check(list->Reset(f.directAlloc.Get(), readPso), "Reset");
+        list->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * n);
+        if (!copyQueue) {
+            for (UINT i = 0; i < slicesPerFrame; ++i)
+                transition(list, texture.Get(), (firstWrite + i) % kSlices, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+            recordCopies(list, f, firstWrite);
+            for (UINT i = 0; i < slicesPerFrame; ++i)
+                transition(list, texture.Get(), (firstWrite + i) % kSlices, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
-        f.directList->SetComputeRootSignature(g.rootSignature.Get());
-        f.directList->SetComputeRootShaderResourceView(0, g.input->GetGPUVirtualAddress());
-        f.directList->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
+        list->CopyBufferRegion(f.sums.Get(), 0, zeros.Get(), 0, kSumBytes);
+        transition(list, f.sums.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ID3D12DescriptorHeap* heaps[] = {descriptors.Get()};
+        list->SetDescriptorHeaps(1, heaps);
+        list->SetComputeRootSignature(readRoot);
+        list->SetComputeRootUnorderedAccessView(0, f.sums->GetGPUVirtualAddress());
+        list->SetComputeRoot32BitConstant(1, firstRead, 0);
+        list->SetComputeRootDescriptorTable(2, descriptors->GetGPUDescriptorHandleForHeapStart());
+        list->Dispatch(kSliceSide / 16, kSliceSide / 16, kReadSlices);
+        transition(list, f.sums.Get(), 0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(f.sumsRead.Get(), 0, f.sums.Get(), 0, kSumBytes);
+
+        list->SetPipelineState(load);
+        list->SetComputeRootSignature(g.rootSignature.Get());
+        list->SetComputeRootShaderResourceView(0, g.input->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
         D3D12_RESOURCE_BARRIER uav{};
         uav.Type          = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         uav.UAV.pResource = output.Get();
         for (UINT d = 0; d < dispatches; ++d) {
-            f.directList->Dispatch(kNumGroups, 1, 1);
-            f.directList->ResourceBarrier(1, &uav);
+            list->Dispatch(kNumGroups, 1, 1);
+            list->ResourceBarrier(1, &uav);
         }
-        f.directList->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * n + 1);
-        f.directList->ResolveQueryData(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * n, 2, stamps.Get(), 2 * n * sizeof(UINT64));
-        Check(f.directList->Close(), "Close");
-        ID3D12CommandList* lists[] = {f.directList.Get()};
+        if (!copyQueue)
+            for (UINT i = 0; i < slicesPerFrame; ++i)
+                transition(list, texture.Get(), (firstWrite + i) % kSlices, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
+        list->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * n + 1);
+        list->ResolveQueryData(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * n, 2, stamps.Get(), 2 * n * sizeof(UINT64));
+        Check(list->Close(), "Close");
+        ID3D12CommandList* lists[] = {list};
         g.queue->ExecuteCommandLists(1, lists);
         Check(g.queue->Signal(directFence.Get(), value), "Signal");
         f.fenceValue = value;
@@ -299,8 +419,8 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* pso, UINT dispatches, UINT ti
     waitFor(directFence.Get(), total);
     waitFor(copyFence.Get(), total);
     Check(dev->GetDeviceRemovedReason(), "Dispositivo eliminado (device removed)");
+    for (auto& f : frames) verify(f);
 
-    StreamStats s{};
     void* p = nullptr;
     Check(stamps->Map(0, nullptr, &p), "Map (timestamps)");
     const UINT64* t = static_cast<const UINT64*>(p);
@@ -312,69 +432,44 @@ StreamStats RunStream(Gpu& g, ID3D12PipelineState* pso, UINT dispatches, UINT ti
     s.gpu99 = Percentile(gpuMs, 0.99);
     s.cpu50 = Percentile(cpuMs, 0.5);
     s.cpu99 = Percentile(cpuMs, 0.99);
-
-    // Relee la textura entera y compara cada tesela con lo último que se escribió.
-    if (tilesPerFrame > 0) {
-        auto readback = CreateBuffer(dev, static_cast<UINT64>(kTexSize) * kTexSize * 4, D3D12_HEAP_TYPE_READBACK,
-                                     D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
-        Check(g.allocator->Reset(), "Reset");
-        Check(g.list->Reset(g.allocator.Get(), nullptr), "Reset");
-        D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-        src.pResource = texture.Get();
-        src.Type      = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        dst.pResource = readback.Get();
-        dst.Type      = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, kTexSize, kTexSize, 1, kTexSize * 4};
-        g.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-        Check(g.list->Close(), "Close");
-        ID3D12CommandList* lists[] = {g.list.Get()};
-        g.queue->ExecuteCommandLists(1, lists);
-        WaitForGpu(g);
-        Check(readback->Map(0, nullptr, &p), "Map (textura)");
-        const uint8_t* pixels = static_cast<const uint8_t*>(p);
-        for (UINT tile = 0; tile < kNumTiles; ++tile) {
-            if (lastFrame[tile] < 0) continue;
-            const uint8_t* want = source.data() + offsetOf(static_cast<UINT>(lastFrame[tile]), tile);
-            bool ok = true;
-            for (UINT row = 0; row < kTileSide && ok; ++row) {
-                const size_t y = static_cast<size_t>(tile / kTilesPerRow) * kTileSide + row;
-                const size_t x = static_cast<size_t>(tile % kTilesPerRow) * kTileSide;
-                ok = std::memcmp(pixels + (y * kTexSize + x) * 4, want + static_cast<size_t>(row) * kTileSide * 4, kTileSide * 4) == 0;
-            }
-            s.badTiles += !ok;
-        }
-        readback->Unmap(0, nullptr);
-    }
     return s;
 }
 
-// Devuelve cuántas teselas llegaron mal.
+// Devuelve cuántas teselas leyó mal el shader.
 size_t RunStreaming(Gpu& g, const fs::path& shaderDir, const std::vector<uint32_t>& input) {
     RunPlacement(g, shaderDir, input);
 
-    std::vector<uint8_t> source(64u << 20);
-    for (size_t i = 0; i < source.size(); i += 4) {
-        const uint32_t h = Hash(static_cast<uint32_t>(i));
-        std::memcpy(source.data() + i, &h, 4);
-    }
+    const Patterns patterns = MakePatterns();
     auto physical = CreatePso(g, ReadBinary(shaderDir / "divergence_wave.cso"), "carga física");
     auto emulated = CreatePso(g, ReadBinary(shaderDir / "divergence_logical64.cso"), "carga emulada");
+    auto readRoot = CreateStreamRootSignature(g.device.Get());
+    const std::vector<uint8_t> readCode = ReadBinary(shaderDir / "stream_read.cso");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
+    pd.pRootSignature = readRoot.Get();
+    pd.CS             = {readCode.data(), readCode.size()};
+    ComPtr<ID3D12PipelineState> readPso;
+    Check(g.device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&readPso)), "CreateComputePipelineState (lectura)");
     constexpr UINT kDispatches = 70;
 
-    size_t bad = 0;
-    std::printf("\n=== Streaming: %u dispatches de divergencia por fotograma, 400 fotogramas (ms) ===\n", kDispatches);
-    std::printf("  carga    | cola    | MB/fot. | GPU p50 |  p99   | fotograma p50 |  p99   | teselas mal\n");
+    size_t bad = 0, checked = 0;
+    std::printf("\n=== Streaming: 64 MB de textura leídos y %u dispatches por fotograma, 400 fotogramas (ms) ===\n", kDispatches);
+    std::printf("  carga    | política             | MB/fot. | GPU p50 |  p99   | fotograma p50 |  p99   | teselas mal\n");
+    const std::pair<Policy, const char*> policies[] = {{Policy::Direct, "directa"},
+                                                       {Policy::CopySameFrame, "copia, mismo fot."},
+                                                       {Policy::CopyNextFrame, "copia, siguiente"}};
     for (const bool emu : {false, true}) {
-        for (const bool copyQueue : {false, true}) {
-            for (const UINT mb : {0u, 1u, 4u, 16u, 64u}) {
-                if (mb == 0 && copyQueue) continue;  // sin copias las dos colas son el mismo caso
-                const StreamStats s = RunStream(g, emu ? emulated.Get() : physical.Get(), kDispatches, mb * 16, copyQueue, source);
+        for (const auto& policy : policies) {
+            for (const UINT mb : {0u, 4u, 16u, 64u}) {
+                if (mb == 0 && policy.first != Policy::Direct) continue;  // sin copias es el mismo caso
+                const StreamStats s = RunStream(g, emu ? emulated.Get() : physical.Get(), kDispatches, readRoot.Get(),
+                                                readPso.Get(), mb / 4, policy.first, patterns);
                 bad += s.badTiles;
-                std::printf("  %-8s | %-7s | %7u | %7.2f | %6.2f | %13.2f | %6.2f | %zu\n", emu ? "emulada" : "física",
-                            mb == 0 ? "-" : copyQueue ? "copia" : "directa", mb, s.gpu50, s.gpu99, s.cpu50, s.cpu99, s.badTiles);
+                checked += s.checkedTiles;
+                std::printf("  %-8s | %-20s | %7u | %7.2f | %6.2f | %13.2f | %6.2f | %zu\n", emu ? "emulada" : "física",
+                            mb == 0 ? "-" : policy.second, mb, s.gpu50, s.gpu99, s.cpu50, s.cpu99, s.badTiles);
             }
         }
     }
-    std::printf("Streaming: %s (%zu teselas mal)\n", bad == 0 ? "PASS" : "FAIL", bad);
+    std::printf("Streaming: %s (%zu teselas mal de %zu comprobadas)\n", bad == 0 ? "PASS" : "FAIL", bad, checked);
     return bad;
 }

@@ -87,7 +87,7 @@ ejecutado en la GPU.
 | Hipótesis | Estado | Qué se sabe |
 |:--|:--|:--|
 | **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
-| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6; con cola de copia, subir texturas no frena la GPU |
+| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho |
 | **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | ⚪ Sin empezar | — |
 
 ## Qué falta por hacer
@@ -101,7 +101,7 @@ ejecutado en la GPU.
 <tr valign="top">
 <td>
 
-- [ ] **Siguiente:** H2 con texturas que el shader lee de verdad
+- [ ] **Siguiente:** H2 con lectura desde disco
 
 </td>
 <td>
@@ -115,7 +115,6 @@ ejecutado en la GPU.
 
 - [ ] Traducir desde binarios RDNA 2
 - [ ] Conformidad de imagen
-- [ ] H2: lectura desde disco
 - [ ] H3: fidelidad de recursos
 
 </td>
@@ -159,7 +158,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
   --bench       mide los tiempos de GPU tras la prueba; no cambia el código de salida
-  --stream      en lugar de las pruebas, mide la memoria y el streaming (H2); medio minuto
+  --stream      en lugar de las pruebas, mide la memoria y el streaming (H2); unos 40 s
 ```
 
 | Código | Significado |
@@ -183,7 +182,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Compilar con CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 52 shaders salen idénticos
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 53 shaders salen idénticos
 byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
@@ -315,46 +314,69 @@ Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
 ## H2: memoria y streaming
 
 `--stream` mide lo que cambia al pasar de la memoria unificada de una consola a una VRAM
-separada por PCIe. Las cifras son de tres ejecuciones en la RTX 4070 SUPER (PCIe 4.0 x16).
+separada por PCIe. Las cifras son de la RTX 4070 SUPER (PCIe 4.0 x16), sin capa
+de depuración: seis ejecuciones para los datos dinámicos y tres para las texturas.
 
 **Datos dinámicos.** El mismo shader lee 4 MB nuevos en cada dispatch:
 
 | De dónde los lee | us por dispatch (p50) | p99 | Frente a VRAM |
 |---|---|---|---|
 | VRAM, ya residentes | 16,4 | 17,4 | x1 |
-| Memoria de CPU, por PCIe | 321,5–322,6 | 338,9–384,0 | **x19,6** |
-| Memoria de CPU, copiados antes a VRAM | 189,4–190,5 | 192,5–201,7 | x11,6 |
+| Memoria de CPU, por PCIe | 321,5–322,6 | 338,9–384,0 | **x19,6–19,7** |
+| Memoria de CPU, copiados antes a VRAM | 189,4–190,5 | 191,5–201,7 | x11,6 |
 | VRAM escrita por la CPU (`GPU_UPLOAD`) | no medido | — | Resizable BAR está desactivado |
 
-**Texturas.** Cada fotograma sube teselas de 64 KB a una textura de 64 MB mientras la GPU
-ejecuta 70 dispatches de divergencia. Tiempos en milisegundos:
+**Texturas.** Cada fotograma sube teselas de 64 KB a una textura de 64 capas de 4 MB, un shader
+lee 16 capas (64 MB) y la GPU ejecuta 70 dispatches de divergencia. Se lee lo recién subido, con
+tres políticas:
 
-| MB por fotograma | Cola | GPU p50, carga física | GPU p50, carga emulada | Fotograma p50 / p99, física | Fotograma p50 / p99, emulada |
+- **Directa:** la copia va en la misma cola que la lectura, justo antes.
+- **Copia, mismo fotograma:** la copia va en una cola aparte y la principal espera a que acabe.
+- **Copia, siguiente:** lo mismo, pero se lee lo que subió el fotograma anterior.
+
+Tiempos en milisegundos. El de GPU no incluye la espera a la cola de copia; el de fotograma, sí:
+
+| MB por fotograma | Política | GPU p50, carga física | GPU p50, carga emulada | Fotograma p50 / p99, física | Fotograma p50 / p99, emulada |
 |---|---|---|---|---|---|
-| 0 | — | 1,12–1,13 | 4,04–4,05 | 1,1 / 1,3–1,4 | 4,1 / 4,2–4,3 |
-| 4 | directa | 1,30 | 4,22–4,23 | 1,3 / 1,4–1,5 | 4,2 / 4,4–4,5 |
-| 16 | directa | 1,81–1,82 | 4,75 | 1,8 / 2,2 | 4,8 / 5,0–5,1 |
-| 64 | directa | 3,88–3,91 | 6,85–6,87 | 5,4 / 6,3–7,1 | 6,9 / 7,4–8,5 |
-| 4 | copia | 1,13 | 4,05–4,06 | 1,1 / 1,3–1,4 | 4,1 / 4,2–4,3 |
-| 16 | copia | 1,13 | 4,05–4,06 | 1,4–1,6 / 2,1–2,7 | 4,1 / 4,2–4,3 |
-| 64 | copia | 1,13 | 4,04–4,05 | 5,4 / 7,0–7,3 | 5,4 / 6,6–8,3 |
+| 0 | — | 1,36–1,37 | 4,29 | 1,4 / 1,5–1,6 | 4,3 / 4,5–4,6 |
+| 4 | directa | 1,56–1,57 | 4,49 | 1,6 / 1,8 | 4,5 / 4,7–4,8 |
+| 16 | directa | 2,09–2,13 | 5,02 | 2,1 / 2,4–3,3 | 5,0 / 5,2–5,3 |
+| 64 | directa | 4,19–4,20 | 7,16–7,18 | 5,4–5,5 / 7,1–7,8 | 7,2 / 7,7–9,2 |
+| 4 | copia, mismo fotograma | 1,37 | 4,29 | 1,4 / 1,5–1,6 | 4,3 / 4,5–4,6 |
+| 16 | copia, mismo fotograma | 1,38 | 4,29 | 1,4 / 1,8–2,0 | 4,3 / 4,5–4,7 |
+| 64 | copia, mismo fotograma | 1,36 | 4,29 | 5,4–5,5 / 7,1–7,2 | 5,4 / 7,1–7,6 |
+| 4 | copia, siguiente | 1,37 | 4,29–4,30 | 1,4 / 1,5–1,6 | 4,3 / 4,5–4,6 |
+| 16 | copia, siguiente | 1,38 | 4,29–4,30 | 1,4–1,5 / 1,8–2,6 | 4,3 / 4,4–4,5 |
+| 64 | copia, siguiente | 1,38–1,39 | 4,30–4,31 | 5,4–5,5 / 6,9–8,1 | 5,4 / 7,2–8,0 |
 
-- **La GPU:** por la cola directa cada MB cuesta unos 0,04 ms (23 GB/s). Por la cola de copia,
-  el tiempo de GPU de la carga no cambia, ni su p99.
-- **El fotograma:** con 64 MB lo limita la CPU, que tarda unos 5 ms en escribir los datos. Ahí
-  aparecen los picos: el p99 llega a 1,1–1,5 veces el p50, y a 1,9 con 16 MB por la de copia.
+- **La GPU:** por la cola directa cada MB cuesta unos 0,04 ms (23 GB/s). Por la de copia, el
+  tiempo de GPU sube como mucho 0,03 ms, aunque el shader lea lo que se acaba de subir.
+- **Esperar un fotograma más no se nota:** con tres fotogramas en vuelo, leer en el mismo o en el
+  siguiente da los mismos tiempos en estos tamaños.
+- **El fotograma:** con 64 MB lo limita la CPU, que tarda unos 5,4 ms en escribir los datos. Ahí
+  aparecen los picos: el p99 llega a 1,1–1,5 veces el p50 (hasta 1,7 con 16 MB y carga física).
 - **Frente a H1:** emular la divergencia añade 2,9 ms a este fotograma; subir 64 MB por la cola
-  directa, 2,8 ms; subirlos por la de copia, nada en la GPU.
+  directa, 2,8–2,9 ms; subirlos por la de copia, casi nada en la GPU.
 - **Conclusión por ahora:** con una cola de copia, el streaming no domina. Lo que sí lo haría es
   traducir al pie de la letra «la CPU escribe y la GPU lee», normal en memoria unificada.
 
-Cada ejecución relee la textura y comprueba las teselas (0 mal en todas). Tres errores a
-propósito dan FAIL, pero compartir el búfer de subida entre fotogramas en vuelo no se
-detecta con la cola de copia y pocos MB: la copia termina antes de que se sobrescriba.
+**Cómo se comprueba.** El shader suma cada tesela que lee y la CPU compara, fotograma a
+fotograma, con lo que tocaba ver: 8 417 280 teselas por ejecución y 0 mal en las cuatro, una de
+ellas con la capa de depuración (0 errores y 0 avisos). De nueve errores a propósito:
+
+- Cinco de datos (teselas traspuestas, sin copiar, con datos viejos, o rango u origen
+  desplazados) fallan en las 18 combinaciones que suben datos.
+- Leer antes de que acabe la copia, por quitar la espera o por leer un fotograma antes, falla
+  con 16 y 64 MB; con 4 MB la copia acaba antes de la lectura.
+- Compartir el búfer de subida entre fotogramas falla siempre por la cola directa. Por la de
+  copia no siempre se ve: la copia acaba antes de que la CPU lo sobrescriba.
+- Quitar la espera de «siguiente» no se ve a esta velocidad. Repitiendo seis veces cada copia
+  para que dure más que el fotograma, sí; y el búfer compartido, en todas las combinaciones.
 
 > [!NOTE]
-> Es sintético: el shader no lee esas texturas, no hay disco ni descompresión, y el fotograma
-> es corto. No se ha ejecutado en WARP, donde no tendría sentido medir PCIe.
+> Es sintético: el shader lee con `Load`, sin filtrado, mips ni texturas comprimidas; no hay disco
+> ni descompresión, y el fotograma es corto. No se ha ejecutado en WARP, donde no tendría sentido
+> medir PCIe.
 
 ## Qué demuestra un PASS
 
@@ -574,6 +596,7 @@ wave64-prefix-test/
     ├── floats.hlsl               suma, mínimo y máximo de floats
     ├── float_divergence.hlsl     lo mismo dentro de ramas y bucles
     ├── specials.hlsl             NaN, infinitos, denormales y 16 bits
+    ├── stream_read.hlsl          lectura de texturas de H2
     └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
                                   ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)
 ```
