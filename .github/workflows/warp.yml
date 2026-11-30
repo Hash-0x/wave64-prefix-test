@@ -41,6 +41,9 @@ jobs:
       - name: --raster
         if: ${{ !cancelled() }}
         run: build/bin/wave64_prefix_test.exe --adapter 1 --raster
+      - name: --cache
+        if: ${{ !cancelled() }}
+        run: build/bin/wave64_prefix_test.exe --adapter 1 --cache $env:RUNNER_TEMP
       # WARP no cumple la especificación en 4 filas: dos de sRGB, los NaN en SNORM y D24.
       - name: --output, with 4 known failures
         if: ${{ !cancelled() }}

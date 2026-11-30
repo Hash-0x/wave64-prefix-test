@@ -8,11 +8,12 @@ body:
         Everything here was measured on one RTX 4070 SUPER and on WARP, so results from any other card help. AMD cards that run waves of 64 lanes help the most: they can check the reference.
 
         1. Sign in to GitHub and open the last green run of [the WARP workflow](https://github.com/Hash-0x/wave64-prefix-test/actions/workflows/warp.yml?query=branch%3Amain+is%3Asuccess). Download `wave64-prefix-test` from its Artifacts and unzip it, or build it yourself with `build.bat`.
-        2. In that folder, type `cmd` in the address bar of the File Explorer and run these two commands. They take about a minute and their output is in Spanish:
+        2. In that folder, type `cmd` in the address bar of the File Explorer and run these three commands. They take about two minutes and their output is in Spanish:
 
         ```
         .\wave64_prefix_test.exe --shaders shaders > results.txt
         .\wave64_prefix_test.exe --shaders shaders --bc --filter --lod --raster --output >> results.txt
+        .\wave64_prefix_test.exe --shaders shaders --cache . >> results.txt
         ```
 
         A FAIL is a result too. If you have several cards, add `--adapter N` with the number printed at the beginning. If the driver resets or the screen freezes, do not repeat it and say so below.

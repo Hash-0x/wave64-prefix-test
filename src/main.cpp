@@ -1389,9 +1389,10 @@ size_t PrintDebugMessages(ID3D12Device* device) {
 #include "lod.h"
 #include "raster.h"
 #include "output.h"
+#include "cache.h"
 
 void PrintUsage() {
-    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output]\n");
+    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output] [--cache DIR]\n");
 }
 
 // ------------------------------------------------------------------- main
@@ -1408,7 +1409,8 @@ int Run(int argc, char** argv) {
     bool lod = false;
     bool raster = false;
     bool output = false;
-    fs::path shaderDir, diskDir;
+    fs::path shaderDir, diskDir, cacheDir;
+    std::string cacheCase;  // solo para los procesos que lanza --cache
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--adapter" && i + 1 < argc)      adapterIndex = std::atoi(argv[++i]);
@@ -1424,6 +1426,8 @@ int Run(int argc, char** argv) {
         else if (a == "--raster")                  raster = true;
         else if (a == "--output")                  output = true;
         else if (a == "--disk" && i + 1 < argc)    diskDir = argv[++i];
+        else if (a == "--cache" && i + 1 < argc)   cacheDir = argv[++i];
+        else if (a == "--case" && i + 1 < argc)    cacheCase = argv[++i];
         else if (a == "--help" || a == "-h") { PrintUsage(); return kExitPass; }
         else { PrintUsage(); return kExitSetupError; }
     }
@@ -1481,7 +1485,7 @@ int Run(int argc, char** argv) {
         return kExitSetupError;
     }
     UploadInput(g, input);
-    if (stream || bc || filter || emulate || frame || lod || raster || output || !diskDir.empty()) {
+    if (stream || bc || filter || emulate || frame || lod || raster || output || !diskDir.empty() || !cacheDir.empty()) {
         size_t bad = stream ? RunStreaming(g, shaderDir, input) : 0;
         if (!diskDir.empty()) bad += RunDisk(g, shaderDir, diskDir);
         if (bc) bad += RunBc(g, shaderDir);
@@ -1491,6 +1495,7 @@ int Run(int argc, char** argv) {
         if (lod) bad += RunLod(g, shaderDir, f.highestSM);
         if (raster) bad += RunRaster(g, shaderDir);
         if (output) bad += RunOutput(g, shaderDir);
+        if (!cacheDir.empty()) bad += cacheCase.empty() ? RunCache(adapterIndex, debug, shaderDir, cacheDir) : RunCacheCase(g, shaderDir, cacheDir, cacheCase);
         const size_t errors = debug ? PrintDebugMessages(g.device.Get()) : 0;
         debugDump.device = nullptr;
         return bad > 0 ? kExitLogicalFail : errors > 0 ? kExitSetupError : kExitPass;

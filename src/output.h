@@ -404,6 +404,12 @@ std::vector<uint8_t> RunResolve(Gpu& g, ID3D12RootSignature* root, ID3D12Pipelin
     return image;
 }
 
+void Pad(const char* text, int width) {
+    int letters = 0;
+    for (const char* p = text; *p; ++p) letters += (*p & 0xC0) != 0x80;  // UTF-8
+    std::printf("  %s%*s", text, std::max(0, width - letters), "");
+}
+
 // Devuelve cuántas filas fallan.
 size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
     D3D12_STATIC_SAMPLER_DESC sd{};
@@ -467,14 +473,9 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
     }
 
     size_t failed = 0;
-    auto pad = [](const char* text, int width) {
-        int letters = 0;
-        for (const char* p = text; *p; ++p) letters += (*p & 0xC0) != 0x80;  // UTF-8
-        std::printf("  %s%*s", text, std::max(0, width - letters), "");
-    };
 
     std::printf("\n=== Formatos de salida: %u píxeles por fila ===\n", kOutputPixels);
-    pad("formato", 16);
+    Pad("formato", 16);
     std::printf(" | valores     | iguales, al más cercano | iguales, truncando | pasos del ideal, máx. | NaN bien | iguales al modelo RTX | veredicto\n");
     for (const auto& f : {kRgba8, kRgba8s, kRgb10a2, kR16, kR8s, kRgba16f, kRg11b10, kR32f}) {
         const bool floating = f.kind == 'f' || f.kind == 'p';
@@ -505,7 +506,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
             }
             const bool pass = (floating ? truncated == total : worst <= kConvertMargin) && goodNans == nans;
             failed += !pass;
-            pad(f.name, 16);
+            Pad(f.name, 16);
             std::printf(" | %s | %22.4f%% |", kind ? "bits azar  " : "rampa, azar", percent(nearest, total));
             if (floating) std::printf(" %17.4f%% |                     - |", percent(truncated, total));
             else          std::printf("                  - | %21.4f |", worst);
@@ -527,7 +528,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                                 {"resta", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_REV_SUBTRACT},
                                 {"mínimo", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_MIN}};
     std::printf("\n=== Mezcla: %u píxeles por fila (pasos del formato; en sRGB, de 1/255 lineal; en flotante, del mayor operando) ===\n", kOutputPixels);
-    pad("formato", 16);
+    Pad("formato", 16);
     std::printf(" | mezcla   | iguales al ideal redondeado | pasos del ideal, máx. | iguales al modelo RTX | veredicto\n");
     for (const auto& f : {kRgba8, kRgba8s, kRgb10a2, kRgba16f}) {
         const auto first = createPso(f.format, nullptr, DXGI_FORMAT_UNKNOWN, D3D12_COMPARISON_FUNC_ALWAYS, false);
@@ -570,9 +571,9 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
             }
             const bool pass = worst <= kBlendMargin;
             failed += !pass;
-            pad(f.name, 16);
+            Pad(f.name, 16);
             std::printf(" |");
-            pad(b.name, 8);
+            Pad(b.name, 8);
             std::printf("| %26.4f%% | %21.4f | %20.4f%% | %s\n", percent(equal, total), worst, percent(rtx, total), pass ? "PASS" : "FAIL");
         }
     }
@@ -602,10 +603,10 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 options{};
     const bool casts = SUCCEEDED(g.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &options, sizeof(options))) && options.CastingFullyTypedFormatSupported;
     std::printf("\n=== Composición: %u píxeles por fila; pasos máximos en cada etapa, y un 188 bajo negro con alfa 0, 128 y 255 ===\n", kOutputPixels);
-    pad("plano", 34);
+    Pad("plano", 34);
     std::printf(" | muestreo | guardado |  mezcla | 188 leído | alfa 0 | 128 | 255 | iguales al modelo RTX | veredicto\n");
     for (const auto& k : composes) {
-        pad(k.name, 34);
+        Pad(k.name, 34);
         if (k.view != kRgba8s.format && !casts) {
             std::printf(" | OMITIDA: el adaptador no permite leer con otro formato\n");
             continue;
@@ -663,7 +664,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
     const std::pair<D3D12_COMPARISON_FUNC, const char*> funcs[] = {{D3D12_COMPARISON_FUNC_LESS, "menor"}, {D3D12_COMPARISON_FUNC_LESS_EQUAL, "menor o igual"},
                                                                    {D3D12_COMPARISON_FUNC_EQUAL, "igual"}, {D3D12_COMPARISON_FUNC_GREATER, "mayor"}};
     std::printf("\n=== Profundidad: %u píxeles por fila; la segunda pasada repite la profundidad o se aparta muy poco ===\n", kOutputPixels);
-    pad("formato", 16);
+    Pad("formato", 16);
     std::printf(" | iguales al ideal redondeado | pasos del ideal, máx. | pruebas mal (<, <=, =, >) | iguales al modelo RTX | veredicto\n");
     for (const auto& d : depths) {
         const auto always = createPso(kR32f.format, nullptr, d.format, D3D12_COMPARISON_FUNC_ALWAYS, true);
@@ -713,12 +714,12 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
         }
         const bool pass = worst <= (d.bits ? kConvertMargin : 0) && wrong[0] + wrong[1] + wrong[2] + wrong[3] == 0;
         failed += !pass;
-        pad(d.name, 16);
+        Pad(d.name, 16);
         std::printf(" | %26.4f%% | %21.4f | %5zu %5zu %5zu %5zu    | %20.4f%% | %s\n", percent(equal, 2 * kOutputPixels), worst, wrong[0], wrong[1], wrong[2], wrong[3],
                     percent(rtx, 2 * kOutputPixels), pass ? "PASS" : "FAIL");
     }
     std::printf("\n=== Resolver MSAA: %u píxeles por fila (pasos del formato; en flotante, de 1/1024) ===\n", kOutputPixels);
-    pad("formato", 16);
+    Pad("formato", 16);
     std::printf(" | muestras | a medio paso o menos | pasos de la media, máx. | iguales a la media sin pasar a lineal | veredicto\n");
     const std::pair<OutputFormat, UINT> resolves[] = {{kRgba8, 0}, {kRgba8s, 1}, {kRgba16f, 2}};
     for (const auto& r : resolves) {
@@ -745,7 +746,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                 }
             const bool pass = worst <= kResolveMargin;
             failed += !pass;
-            pad(f.name, 16);
+            Pad(f.name, 16);
             std::printf(" | %8u | %19.4f%% | %23.4f |", samples, percent(half, total), worst);
             if (r.second < 2) std::printf(" %35.4f%% |", percent(encoded, total));
             else              std::printf("                                    - |");

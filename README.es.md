@@ -168,8 +168,8 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 .\build\bin\wave64_prefix_test.exe
 ```
 
-En cada cambio, GitHub Actions lo compila y pasa las 32 pruebas y `--bc`, `--filter`, `--emulate`, `--lod`, `--raster` y
-`--output` en WARP. Allí no hay GPU: ni resultados de la RTX, ni tiempos, ni capa de depuración.
+En cada cambio, GitHub Actions lo compila y pasa las 32 pruebas y `--bc`, `--filter`, `--emulate`, `--lod`, `--raster`,
+`--output` y `--cache` en WARP. Allí no hay GPU: ni resultados de la RTX, ni tiempos, ni capa de depuración.
 
 **Pruébalo en tu gráfica:** [manda los resultados](https://github.com/Hash-0x/wave64-prefix-test/issues/new?template=gpu-results.yml). El formulario, en inglés, trae los comandos y de dónde
 descargarlo ya compilado, sin Visual Studio. Las AMD con ondas de 64 lanes son las que más ayudan.
@@ -180,7 +180,7 @@ descargarlo ya compilado, sin Visual Studio. Las AMD con ondas de 64 lanes son l
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
                        [--frame] [--lod] [--raster]
-                       [--output]
+                       [--output] [--cache DIR]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)
@@ -195,6 +195,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --lod         en lugar de las pruebas, compara el LOD y el anisótropo con la CPU (H3)
   --raster      en lugar de las pruebas, compara el rasterizado con la CPU
   --output      en lugar de las pruebas, compara formatos de salida, mezcla, composición y profundidad
+  --cache DIR   en lugar de las pruebas, carga pipelines que otro proceso guardó en DIR; cerca de 1 minuto
 ```
 
 | Código | Significado |
@@ -218,7 +219,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Compilar con CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 70 shaders salen idénticos
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 72 shaders salen idénticos
 byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
@@ -937,6 +938,45 @@ otros 38 en el modelo de la RTX, 37 bajan del 100 % en alguna fila; el otro da s
 > No se miran el estarcido, el ditherizado, la mezcla con varias salidas ni lógica. No se sabe
 > cómo redondea AMD. El modelo es empírico, de esta RTX, y solo con las seis mezclas de la tabla.
 
+### Caché de pipelines
+
+`--cache DIR` guarda un pipeline en un proceso y lo carga en otro, que antes crea otros samplers fijos. La textura
+distingue los tres samplers de su firma raíz: sin filtrar debe dar 0, lineal 0,25 y trilineal 1,1875. Cada lectura
+es un proceso aparte, con un pipeline que el driver no ha visto nunca. Tarda cerca de un minuto, con archivos
+temporales pequeños en DIR. En la RTX, con el driver 32.0.16.2124, si al guardar no se creó nada antes:
+
+| El proceso que carga crea | Gráficos | Cómputo, primera carga | Cómputo, después |
+|---|---|---|---|
+| nada más | bien | bien | bien |
+| otros 10 samplers, antes | **3,0625 4 4** | **3,0625 4 4** | bien |
+| los tres suyos al revés, antes | **1,1875 0,25 0** | **1,1875 0,25 0** | bien |
+| otros 10 samplers, después de los suyos | bien | bien | bien |
+| otros 10 samplers, liberados antes de los suyos | bien | bien | bien |
+
+- **El driver acepta el pipeline y lee con otros samplers,** sin ningún error, desde `CachedPSO` y desde
+  `ID3D12PipelineLibrary`. Compilado en frío sale siempre bien. Lo encontraron otros en [XCL](https://github.com/xcl-dev/xcl/issues/3044).
+- **Las 36 o 37 lecturas malas de 100 son todas las que predice su modelo:** la caché guarda el puesto de cada sampler en una
+  tabla del proceso, por orden de creación entre los que siguen vivos. Si al guardar había otros 10 antes, solo sale
+  bien cuando al cargar se crean antes los mismos 10.
+- **En cómputo se arregla solo, y eso lo esconde:** desde la segunda carga, o tras compilarlo en frío una vez, sale
+  casi siempre bien, seguramente porque el driver usa entonces su propia caché. Una prueba que compile en frío primero, o que
+  repita con el mismo shader, no lo ve. En gráficos sigue mal.
+- **WARP acierta las 100.**
+
+<details>
+<summary><b>Qué da PASS y cómo se comprueba</b></summary>
+
+**Qué da PASS:** todas las lecturas con sus samplers, o que el driver rechace lo guardado. WARP pasa y la RTX no:
+12 de 20 filas dan FAIL, las mismas en 10 ejecuciones. En cuatro de ellas salió mal una lectura más, en cómputo tras
+compilar en frío. WARP da lo mismo en 2 ejecuciones. Hay 0 errores y 0 avisos de la capa de depuración. De 20 errores a
+propósito en el programa, el modelo y el shader, se detectan 19; el otro da siempre lo mismo.
+
+</details>
+
+> [!NOTE]
+> Una gráfica y un driver: de otros solo se sabe lo que cuentan otros. No se han mirado los pipelines de malla. Que el
+> driver use su propia caché la segunda vez se deduce de los tiempos: 0,5 ms frente a 5.
+
 ## Qué demuestra un PASS
 
 Que, en ese adaptador y con ese driver, D3D12 reproduce **bit a bit** la
@@ -1159,6 +1199,7 @@ wave64-prefix-test/
 ├── src/lod.h                     LOD y anisótropo frente a la CPU (--lod)
 ├── src/raster.h                  rasterizado frente a la CPU (--raster)
 ├── src/output.h                  salida frente a la CPU (--output)
+├── src/cache.h                   pipelines que guardó otro proceso (--cache)
 ├── tests/controls.py             controles de sensibilidad
 └── shaders/
     ├── prefix_logical64.hlsl     ruta 2 (principal): groupshared + barreras
@@ -1173,6 +1214,7 @@ wave64-prefix-test/
     ├── lod.hlsl                  LOD y anisótropo, de H3
     ├── raster.hlsl               vertex y pixel shader de --raster
     ├── output.hlsl               vertex y pixel shader de --output
+    ├── cache.hlsl                pixel y compute shader de --cache
     ├── emulate.hlsl              BC1 y filtro en el shader, de H3
     └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
                                   ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)
