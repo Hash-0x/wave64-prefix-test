@@ -860,12 +860,12 @@ Maximum steps from the ideal:
 
 </details>
 
-| Blending: maximum steps | RTX: add, subtract and min | RTX: alpha | RTX: multiply | WARP, all |
-|---|---|---|---|---|
-| RGBA8 UNORM | 0.56 | 1.34 | 1.05 | 0.50 |
-| RGB10A2 UNORM | 0.55 | 1.35 | 1.04 | 0.50 |
-| RGBA8 SRGB, in linear 1/255 | 1.29–3.15 | 3.15 | 3.48 | 1.13–1.15 |
-| RGBA16 FLOAT, of the largest operand | 0.97–1.47 | 2.25 | 1.45 | 0.97–1.00 |
+| Blending: maximum steps | RTX: add, subtract and min | RTX: alpha | RTX: premultiplied alpha | RTX: multiply | WARP, all |
+|---|---|---|---|---|---|
+| RGBA8 UNORM | 0.56 | 1.34 | 1.44 | 1.05 | 0.50 |
+| RGB10A2 UNORM | 0.55 | 1.35 | 1.47 | 1.04 | 0.50 |
+| RGBA8 SRGB, in linear 1/255 | 1.29–3.15 | 3.15 | 3.36 | 3.48 | 1.13–1.15 |
+| RGBA16 FLOAT, of the largest operand | 0.97–1.47 | 2.25 | 1.73 | 1.45 | 0.97–1.00 |
 
 | MSAA resolve: maximum steps | RTX, 4 samples | RTX, 8 samples | WARP, 4 | WARP, 8 |
 |---|---|---|---|---|
@@ -879,6 +879,8 @@ Maximum steps from the ideal:
   after the ideal. So 2.8% of the values of an RGBA8 ramp do not come out the same as on WARP.
 - **Blending shows more:** with alpha in RGBA8, 84.1% of the RTX results are the ideal ones, and in sRGB
   80.9%. The specification only asks to compute with the precision of the format or more.
+- **Where you blend matters more than how it rounds:** a black layer with premultiplied alpha 128 over a 188 leaves 94
+  in UNORM and 137 in sRGB, on both. If sRGB is decoded and not encoded back, 64.
 - **WARP does not comply in four rows:** the two sRGB ones, D24 and NaN in SNORM, which do not become 0.
 - **The depth test is exact on both** with the values already converted: 0 wrong pixels with `<`, `<=`,
   `=` and `>`, even though the second pass is extremely close to the first.
@@ -887,7 +889,7 @@ Maximum steps from the ideal:
 <summary><b>How the RTX does it, bit by bit</b></summary>
 
 The program compares each result with a model fitted to what it
-returns. It matches in 100% of the pixels in the 16 format rows, the 20 blending ones and the 3 depth
+returns. It matches in 100% of the pixels in the 16 format rows, the 24 blending ones and the 3 depth
 ones:
 
 - **To integers:** it truncates the value to 4 bits more than the format and from there goes to the nearest
@@ -911,16 +913,16 @@ example, with alpha in RGBA8 it matches in 84%.
 <summary><b>What gives PASS and how it is checked</b></summary>
 
 **What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth,
-blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 45 rows and WARP, 41. It
-is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 29
-deliberate errors 28 are detected; the other one only changes an informative column. Out of another
-31 in the RTX model, 30 drop below 100% in some row; the other one always gives the same.
+blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 49 rows and WARP, 45. It
+is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 34
+deliberate errors 33 are detected; the other one only changes an informative column. Out of another
+38 in the RTX model, 37 drop below 100% in some row; the other one always gives the same.
 
 </details>
 
 > [!NOTE]
 > Stencil, dithering, and blending with several outputs or logic are not looked at. How AMD
-> rounds is unknown. The model is empirical, from this RTX, and only with the five blends in the table.
+> rounds is unknown. The model is empirical, from this RTX, and only with the six blends in the table.
 
 ## What a PASS proves
 

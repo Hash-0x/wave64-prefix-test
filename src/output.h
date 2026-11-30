@@ -139,14 +139,15 @@ double NvidiaSum(double s, double fs, double d, double fd) {
 }
 
 // El código que guarda la RTX al mezclar. `src` es el color del shader y `dst`, el código que había.
-uint32_t NvidiaBlend(const OutputFormat& f, UINT channel, D3D12_BLEND_OP op, D3D12_BLEND factor, const float src[4], uint32_t dst, const SrgbTables& srgb) {
-    const bool multiply = factor == D3D12_BLEND_DEST_COLOR, alpha = factor == D3D12_BLEND_SRC_ALPHA;
+uint32_t NvidiaBlend(const OutputFormat& f, UINT channel, D3D12_BLEND_OP op, D3D12_BLEND factor, D3D12_BLEND dstFactor, const float src[4], uint32_t dst, const SrgbTables& srgb) {
+    const bool multiply = factor == D3D12_BLEND_DEST_COLOR, alpha = factor == D3D12_BLEND_SRC_ALPHA, over = !alpha && dstFactor == D3D12_BLEND_INV_SRC_ALPHA;
     if (f.kind == 'u') {  // enteros: el color se convierte antes de mezclar
         const uint32_t max = (1u << f.bits[channel]) - 1, s = NvidiaEncode(f, channel, src[channel], srgb), a = NvidiaUnorm(std::clamp(static_cast<double>(src[3]), 0.0, 1.0), f.bits[channel]);
         if (op == D3D12_BLEND_OP_MIN) return std::min(s, dst);
         if (op == D3D12_BLEND_OP_REV_SUBTRACT) return dst > s ? dst - s : 0;
         if (multiply) return (2 * s * dst + max) / (2 * max);
         if (alpha) return (2 * (s * a + dst * (max - a)) + max) / (2 * max);
+        if (over) return std::min(max, s + (2 * dst * (max - a) + max) / (2 * max));
         return std::min(max, s + dst);
     }
     const bool encoded = f.kind == 'l';  // sRGB: el color se codifica a 8 bits y se vuelve a leer
@@ -158,6 +159,7 @@ uint32_t NvidiaBlend(const OutputFormat& f, UINT channel, D3D12_BLEND_OP op, D3D
     else if (op == D3D12_BLEND_OP_REV_SUBTRACT) v = NvidiaSum(-s, 1, d, 1);
     else if (multiply)                          v = NvidiaSum(s, d, 0, 0);
     else if (alpha)                             v = NvidiaSum(s, a, d, RoundHalf(1 - a));
+    else if (over)                              v = NvidiaSum(s, 1, d, RoundHalf(1 - a));
     else                                        v = NvidiaSum(s, 1, d, 1);
     return encoded ? NvidiaEncode(f, channel, v, srgb) : EncodeFloat(v, 10, true, true);
 }
@@ -508,6 +510,7 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
     };
     const BlendCase blends[] = {{"suma", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD},
                                 {"alfa", D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_INV_SRC_ALPHA, D3D12_BLEND_OP_ADD},
+                                {"premult.", D3D12_BLEND_ONE, D3D12_BLEND_INV_SRC_ALPHA, D3D12_BLEND_OP_ADD},
                                 {"producto", D3D12_BLEND_DEST_COLOR, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD},
                                 {"resta", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_REV_SUBTRACT},
                                 {"mínimo", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_MIN}};
@@ -539,11 +542,12 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
                                      : b.op == D3D12_BLEND_OP_REV_SUBTRACT ? d - s
                                      : b.src == D3D12_BLEND_SRC_ALPHA      ? s * a + d * (1 - a)
                                      : b.src == D3D12_BLEND_DEST_COLOR     ? s * d
+                                     : b.dst == D3D12_BLEND_INV_SRC_ALPHA  ? s + d * (1 - a)
                                                                            : s + d;
                     const uint32_t got = ReadCode(f, &images.color[1][static_cast<size_t>(n) * f.bytes], c);
                     ++total;
                     equal += got == EncodeChannel(f, c, v, f.kind != 'f');  // los flotantes, truncando
-                    rtx += got == NvidiaBlend(f, c, b.op, b.src, src, before, srgb);
+                    rtx += got == NvidiaBlend(f, c, b.op, b.src, b.dst, src, before, srgb);
                     const double largest = std::max({s, d, std::abs(v)});
                     const double off = f.kind == 'u'   ? StepsOff(f, c, v, got)
                                        : f.kind == 'l' ? std::abs(DecodeChannel(f, c, got) - std::clamp(v, 0.0, 1.0)) * 255

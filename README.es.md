@@ -856,12 +856,12 @@ Pasos máximos frente al ideal:
 
 </details>
 
-| Mezcla: pasos máximos | RTX: suma, resta y mínimo | RTX: alfa | RTX: producto | WARP, todas |
-|---|---|---|---|---|
-| RGBA8 UNORM | 0,56 | 1,34 | 1,05 | 0,50 |
-| RGB10A2 UNORM | 0,55 | 1,35 | 1,04 | 0,50 |
-| RGBA8 SRGB, en 1/255 lineal | 1,29–3,15 | 3,15 | 3,48 | 1,13–1,15 |
-| RGBA16 FLOAT, del mayor operando | 0,97–1,47 | 2,25 | 1,45 | 0,97–1,00 |
+| Mezcla: pasos máximos | RTX: suma, resta y mínimo | RTX: alfa | RTX: alfa premultiplicado | RTX: producto | WARP, todas |
+|---|---|---|---|---|---|
+| RGBA8 UNORM | 0,56 | 1,34 | 1,44 | 1,05 | 0,50 |
+| RGB10A2 UNORM | 0,55 | 1,35 | 1,47 | 1,04 | 0,50 |
+| RGBA8 SRGB, en 1/255 lineal | 1,29–3,15 | 3,15 | 3,36 | 3,48 | 1,13–1,15 |
+| RGBA16 FLOAT, del mayor operando | 0,97–1,47 | 2,25 | 1,73 | 1,45 | 0,97–1,00 |
 
 | Resolver MSAA: pasos máximos | RTX, 4 muestras | RTX, 8 muestras | WARP, 4 | WARP, 8 |
 |---|---|---|---|---|
@@ -875,6 +875,8 @@ Pasos máximos frente al ideal:
   ideal. Así que el 2,8 % de los valores de una rampa en RGBA8 no salen iguales a los de WARP.
 - **La mezcla se nota más:** con alfa en RGBA8, el 84,1 % de los resultados de la RTX son los ideales, y
   en sRGB el 80,9 %. La especificación solo pide calcular con la precisión del formato o más.
+- **Importa más dónde se mezcla que cómo redondea:** una capa negra con alfa premultiplicado 128 sobre un 188 deja 94
+  en UNORM y 137 en sRGB, en los dos. Si se decodifica sRGB y no se vuelve a codificar, 64.
 - **WARP no cumple en cuatro filas:** las dos de sRGB, D24 y los NaN en SNORM, que no pasan a 0.
 - **La prueba de profundidad es exacta en los dos** con los valores ya convertidos: 0 píxeles mal con `<`,
   `<=`, `=` y `>`, aunque la segunda pasada se aparte poquísimo de la primera.
@@ -883,7 +885,7 @@ Pasos máximos frente al ideal:
 <summary><b>Cómo lo hace la RTX, bit a bit</b></summary>
 
 El programa compara cada resultado con un modelo ajustado a lo que
-devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 20 de mezcla y las 3 de
+devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 24 de mezcla y las 3 de
 profundidad:
 
 - **A enteros:** trunca el valor a 4 bits más que el formato y de ahí va al más cercano, con los empates hacia
@@ -905,16 +907,16 @@ ejemplo, con alfa en RGBA8 coincide en el 84 %.
 <summary><b>Qué da PASS y cómo se comprueba</b></summary>
 
 **Qué da PASS:** 0,6 pasos en los formatos enteros, truncar en los flotantes, los NaN donde tocan, la
-profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. La RTX pasa las 45 filas y
-WARP, 41. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
-depuración. De 29 errores a propósito se detectan 28; el otro solo cambia una columna informativa. De
-otros 31 en el modelo de la RTX, 30 bajan del 100 % en alguna fila; el otro da siempre lo mismo.
+profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. La RTX pasa las 49 filas y
+WARP, 45. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
+depuración. De 34 errores a propósito se detectan 33; el otro solo cambia una columna informativa. De
+otros 38 en el modelo de la RTX, 37 bajan del 100 % en alguna fila; el otro da siempre lo mismo.
 
 </details>
 
 > [!NOTE]
 > No se miran el estarcido, el ditherizado, la mezcla con varias salidas ni lógica. No se sabe
-> cómo redondea AMD. El modelo es empírico, de esta RTX, y solo con las cinco mezclas de la tabla.
+> cómo redondea AMD. El modelo es empírico, de esta RTX, y solo con las seis mezclas de la tabla.
 
 ## Qué demuestra un PASS
 
