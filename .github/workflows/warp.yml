@@ -18,13 +18,27 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $pass = ($out | Select-String ': PASS').Count
           if ($pass -ne 32) { throw "$pass of 32 tests are PASS" }
-      - name: Textures and rasterization
-        run: |
-          foreach ($mode in 'bc', 'filter', 'emulate', 'lod', 'raster') {
-            build\bin\wave64_prefix_test.exe --adapter 0 "--$mode"
-            if ($LASTEXITCODE) { throw "--${mode}: exit code $LASTEXITCODE" }
-          }
-      - name: Output formats
-        run: |
-          build\bin\wave64_prefix_test.exe --adapter 0 --output
-          exit 0
+      - name: --bc
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: buildin\wave64_prefix_test.exe --adapter 0 --bc
+      - name: --filter
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: buildin\wave64_prefix_test.exe --adapter 0 --filter
+      - name: --emulate
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: buildin\wave64_prefix_test.exe --adapter 0 --emulate
+      - name: --lod
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: buildin\wave64_prefix_test.exe --adapter 0 --lod
+      - name: --raster
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: buildin\wave64_prefix_test.exe --adapter 0 --raster
+      - name: --output
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: buildin\wave64_prefix_test.exe --adapter 0 --output
