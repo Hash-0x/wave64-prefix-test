@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 96" width="208" height="96" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">wave tests are PASS</title><desc id="d">32 / 32</desc>
+<rect width="208" height="96" rx="10" fill="#f4f4f1"/>
+<text x="16.0" y="46.0" fill="#0b0b0b" font-size="28" text-anchor="start" font-weight="600">32 / 32</text>
+<text x="16.0" y="75.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">wave tests are PASS</text>
+<circle cx="184" cy="35" r="10" fill="#0ca30c"/><path d="M179 35l3.6 3.8 6.2-7" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 374" width="880" height="374" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Frames that are late when reading from disk</title><desc id="d">Out of 399 at 60 fps, with a Crucial P3 NVMe drive and the emulated load. Lower is better. 4 MB: Requested in the same frame 0–1, Requested 2 frames earlier 0. 16 MB: Requested in the same frame 0, Requested 2 frames earlier 0. 48 MB: Requested in the same frame 2–6, Requested 2 frames earlier 0–1. 64 MB: Requested in the same frame 399, Requested 2 frames earlier 116–133.</desc>
+<text x="0.0" y="24.0" fill="#0b0b0b" font-size="18" text-anchor="start" font-weight="600">Frames that are late when reading from disk</text>
+<text x="0.0" y="47.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">Out of 399 at 60 fps, with a Crucial P3 NVMe drive and the emulated load. Lower is better.</text>
+<rect x="110" y="64" width="12" height="12" rx="3" fill="#2a78d6"/>
+<text x="128.0" y="75.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">Requested in the same frame</text>
+<rect x="376" y="64" width="12" height="12" rx="3" fill="#eb6834"/>
+<text x="394.0" y="75.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">Requested 2 frames earlier</text>
+<line x1="110.0" y1="96.0" x2="110.0" y2="344.0" stroke="#b5b4ae" stroke-width="1"/>
+<text x="110.0" y="364.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0</text>
+<line x1="277.5" y1="96.0" x2="277.5" y2="344.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="277.5" y="364.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">100</text>
+<line x1="445.0" y1="96.0" x2="445.0" y2="344.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="445.0" y="364.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">200</text>
+<line x1="612.5" y1="96.0" x2="612.5" y2="344.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="612.5" y="364.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">300</text>
+<line x1="780.0" y1="96.0" x2="780.0" y2="344.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="780.0" y="364.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">400</text>
+<text x="96.0" y="132.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">4 MB</text>
+<path d="M110.0 105.0H110.0a0.8 0.8 0 0 1 0.8 0.8V124.2a0.8 0.8 0 0 1 -0.8 0.8H110.0Z" fill="#2a78d6"/>
+<text x="118.8" y="120.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0–1</text>
+<text x="118.0" y="142.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0</text>
+<text x="96.0" y="194.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">16 MB</text>
+<text x="118.0" y="182.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0</text>
+<text x="118.0" y="204.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0</text>
+<text x="96.0" y="256.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">48 MB</text>
+<path d="M110.0 229.0H112.7a4.0 4.0 0 0 1 4.0 4.0V245.0a4.0 4.0 0 0 1 -4.0 4.0H110.0Z" fill="#2a78d6"/>
+<text x="124.7" y="244.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">2–6</text>
+<path d="M110.0 251.0H110.0a0.8 0.8 0 0 1 0.8 0.8V270.2a0.8 0.8 0 0 1 -0.8 0.8H110.0Z" fill="#eb6834"/>
+<text x="118.8" y="266.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0–1</text>
+<text x="96.0" y="318.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">64 MB</text>
+<path d="M110.0 291.0H774.3a4.0 4.0 0 0 1 4.0 4.0V307.0a4.0 4.0 0 0 1 -4.0 4.0H110.0Z" fill="#2a78d6"/>
+<text x="786.3" y="306.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">399</text>
+<path d="M110.0 313.0H314.5a4.0 4.0 0 0 1 4.0 4.0V329.0a4.0 4.0 0 0 1 -4.0 4.0H110.0Z" fill="#eb6834"/>
+<text x="326.5" y="328.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">116–133</text>
+</svg>

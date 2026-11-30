@@ -1,8 +1,9 @@
-<h1 align="center">wave64-prefix-test</h1>
-
-<p align="center">
-  <a href="README.md">English</a> · <b>Español</b>
-</p>
+<h1 align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img alt="wave64-prefix-test. Suma prefija de 64 unos: la ruta emulada sube de 0 a 63 como la CPU; la física reinicia en el índice 32" src="assets/hero-light.svg" width="880">
+</picture>
+</h1>
 
 <p align="center">
   ¿Puede una GPU con ondas de 32 lanes comportarse como una de 64?<br>
@@ -14,7 +15,12 @@
   <img alt="HLSL: SM 6.0" src="https://img.shields.io/badge/HLSL-SM%206.0-2a78d6?style=flat-square">
   <img alt="C++: 17" src="https://img.shields.io/badge/C%2B%2B-17-2a78d6?style=flat-square">
   <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
+  <img alt="pruebas: 32/32 PASS" src="https://img.shields.io/badge/pruebas-32%2F32%20PASS-0ca30c?style=flat-square">
   <img alt="estado: en progreso" src="https://img.shields.io/badge/estado-en%20progreso-eb6834?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <b>Español</b>
 </p>
 
 <p align="center">
@@ -31,20 +37,51 @@
   <a href="#detalles">Detalles</a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/prefix-dark.svg">
-  <img alt="Suma prefija de 64 unos: la emulada llega a 63 y coincide con la CPU; la física reinicia en el índice 32 y termina en 31" src="assets/prefix-light.svg" width="880">
-</picture>
-
 ## Progreso
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile1-dark.svg"><img alt="32 de 32 pruebas de ondas en PASS" src="assets/tile1-light.svg" width="200"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile2-dark.svg"><img alt="594 de 594 errores a propósito vistos" src="assets/tile2-light.svg" width="200"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile3-dark.svg"><img alt="1 048 576 valores por prueba" src="assets/tile3-light.svg" width="200"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile4-dark.svg"><img alt="0 avisos de la capa de depuración" src="assets/tile4-light.svg" width="200"></picture>
+</p>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/card1-dark.svg"><img alt="H1, ondas y sincronización: emular wave64 cuesta de 1,2 a 8,7 veces" src="assets/card1-light.svg" width="270"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/card2-dark.svg"><img alt="H2, memoria y streaming: 48 MB por fotograma llegan desde un NVMe a 60 fps" src="assets/card2-light.svg" width="270"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/card3-dark.svg"><img alt="H3, fidelidad de las texturas: BC6H y BC7 son exactos" src="assets/card3-light.svg" width="270"></picture>
+</p>
+
+### Conclusiones por ahora
+
+- Con enteros, la emulación es idéntica bit a bit en todo lo probado.
+- Con sumas de floats es determinista y precisa, pero no se puede garantizar que dé
+  los mismos bits que el hardware original.
+- Lo caro es la divergencia, sobre todo con bucles anidados en grupos de 256. Sin
+  divergencia, emular suma, mínimo y máximo de floats cuesta solo ×1,2–×1,3.
+- Con NaN, infinitos y denormales, la traducción reproduce una semántica fija, pero HLSL
+  deja varios casos abiertos y los adaptadores difieren (ver «Qué demuestra un PASS»).
+- Son programas sintéticos: apoyan que lo difícil está en las operaciones de onda y
+  la sincronización, pero no lo demuestran.
+
+<details>
+<summary><b>Las tres hipótesis, en palabras</b></summary>
+
+| Hipótesis | Estado | Qué se sabe |
+|:--|:--|:--|
+| **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
+| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho; desde un NVMe a 60 fps, 48 MB por fotograma llegan a tiempo y 64 MB no |
+| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | 🟡 En curso | BC6H y BC7 se decodifican exactos; BC1–BC5 se apartan del ideal hasta 7 pasos de 255 en la RTX y 1,65 en WARP; el filtrado, menos de 3/256 en los dos, pero el LOD de la RTX se aparta hasta 0,74 niveles; imitar BC1 y el filtro en el shader cuesta hasta x6,5, y pasarlo a BC7 casi nada, con 1 paso de error en bloques de 4 colores |
+
+</details>
+
+<details>
+<summary><b>Todas las pruebas de ondas, una a una</b></summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/progress-dark.svg">
   <img alt="32 de 32 pruebas ejecutadas en PASS y 594 de 594 errores detectados por la GPU. Falta contrastar con ondas de 64 reales" src="assets/progress-light.svg" width="880">
 </picture>
-
-<details>
-<summary><b>Ver como tabla, con las repeticiones</b></summary>
 
 | Prueba | Grupos | RTX 4070 SUPER | WARP | Coste frente a la física |
 |:--|:-:|:-:|:-:|:-:|
@@ -73,40 +110,16 @@ ejecutado en la GPU.
 
 </details>
 
-### Conclusiones por ahora
-
-- Con enteros, la emulación es idéntica bit a bit en todo lo probado.
-- Con sumas de floats es determinista y precisa, pero no se puede garantizar que dé
-  los mismos bits que el hardware original.
-- Lo caro es la divergencia, sobre todo con bucles anidados en grupos de 256. Sin
-  divergencia, emular suma, mínimo y máximo de floats cuesta solo ×1,2–×1,3.
-- Con NaN, infinitos y denormales, la traducción reproduce una semántica fija, pero HLSL
-  deja varios casos abiertos y los adaptadores difieren (ver «Qué demuestra un PASS»).
-- Son programas sintéticos: apoyan que lo difícil está en las operaciones de onda y
-  la sincronización, pero no lo demuestran.
-
-### Dónde está la hipótesis
-
-| Hipótesis | Estado | Qué se sabe |
-|:--|:--|:--|
-| **H1.** Lo difícil son las operaciones de onda y la sincronización | 🟡 En curso | Emulación correcta con enteros; el coste sube con la divergencia |
-| **H2.** Lo que más pesa es la memoria y el streaming por PCIe | 🟡 En curso | Leer datos nuevos por PCIe cuesta ×19,6–19,7; por la cola de copia, subir texturas que el shader lee añade a la GPU 0,03 ms como mucho; desde un NVMe a 60 fps, 48 MB por fotograma llegan a tiempo y 64 MB no |
-| **H3.** El problema es la fidelidad de los recursos (texturas, DCC, BCPack) | 🟡 En curso | BC6H y BC7 se decodifican exactos; BC1–BC5 se apartan del ideal hasta 7 pasos de 255 en la RTX y 1,65 en WARP; el filtrado, menos de 3/256 en los dos, pero el LOD de la RTX se aparta hasta 0,74 niveles; imitar BC1 y el filtro en el shader cuesta hasta x6,5, y pasarlo a BC7 casi nada, con 1 paso de error en bloques de 4 colores |
-
 ## Qué falta por hacer
+
+Lo que se podía hacer solo con este PC está terminado. Lo demás necesita hardware, una descarga o empezar algo grande:
 
 <table>
 <tr>
-<th width="300">🟢 Se puede hacer ya</th>
-<th width="300">🟡 Necesita algo más</th>
-<th width="300">⚪ Sin empezar</th>
+<th width="440">🟡 Necesita algo más</th>
+<th width="440">⚪ Sin empezar</th>
 </tr>
 <tr valign="top">
-<td>
-
-Nada pendiente: lo que falta necesita hardware, una descarga o empezar algo grande.
-
-</td>
 <td>
 
 - [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
@@ -332,7 +345,17 @@ Mediana por dispatch de 1 048 576 hilos, en 5 ejecuciones:
 separada por PCIe. Las cifras son de la RTX 4070 SUPER (PCIe 4.0 x16), sin capa
 de depuración: seis ejecuciones para los datos dinámicos y tres para las texturas.
 
-**Datos dinámicos.** El mismo shader lee 4 MB nuevos en cada dispatch:
+### Datos dinámicos
+
+El mismo shader lee 4 MB nuevos en cada dispatch:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pcie-dark.svg">
+  <img alt="Leer 4 MB de datos nuevos: 16,4 us desde la VRAM, 189,4–190,5 copiándolos antes y 321,5–322,6 directos por PCIe" src="assets/pcie-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Tabla con todas las cifras</b></summary>
 
 | De dónde los lee | us por dispatch (p50) | p99 | Frente a VRAM |
 |---|---|---|---|
@@ -341,7 +364,11 @@ de depuración: seis ejecuciones para los datos dinámicos y tres para las textu
 | Memoria de CPU, copiados antes a VRAM | 189,4–190,5 | 191,5–201,7 | x11,6 |
 | VRAM escrita por la CPU (`GPU_UPLOAD`) | no medido | — | Resizable BAR está desactivado |
 
-**Texturas.** Cada fotograma sube teselas de 64 KB a una textura de 64 capas de 4 MB, un shader
+</details>
+
+### Texturas
+
+Cada fotograma sube teselas de 64 KB a una textura de 64 capas de 4 MB, un shader
 lee 16 capas (64 MB) y la GPU ejecuta 70 dispatches de divergencia. Se lee lo recién subido, con
 tres políticas:
 
@@ -350,6 +377,9 @@ tres políticas:
 - **Copia, siguiente:** lo mismo, pero se lee lo que subió el fotograma anterior.
 
 Tiempos en milisegundos. El de GPU no incluye la espera a la cola de copia; el de fotograma, sí:
+
+<details>
+<summary><b>Tabla con todas las cifras</b></summary>
 
 | MB por fotograma | Política | GPU p50, carga física | GPU p50, carga emulada | Fotograma p50 / p99, física | Fotograma p50 / p99, emulada |
 |---|---|---|---|---|---|
@@ -364,6 +394,8 @@ Tiempos en milisegundos. El de GPU no incluye la espera a la cola de copia; el d
 | 16 | copia, siguiente | 1,38 | 4,29–4,30 | 1,4–1,5 / 1,8–2,6 | 4,3 / 4,4–4,5 |
 | 64 | copia, siguiente | 1,38–1,39 | 4,30–4,31 | 5,4–5,5 / 6,9–8,1 | 5,4 / 7,2–8,0 |
 
+</details>
+
 - **La GPU:** por la cola directa cada MB cuesta unos 0,04 ms (23 GB/s). Por la de copia, el
   tiempo de GPU sube como mucho 0,03 ms, aunque el shader lea lo que se acaba de subir.
 - **Esperar un fotograma más no se nota:** con tres fotogramas en vuelo, leer en el mismo o en el
@@ -375,7 +407,10 @@ Tiempos en milisegundos. El de GPU no incluye la espera a la cola de copia; el d
 - **Conclusión por ahora:** con una cola de copia, el streaming no domina. Lo que sí lo haría es
   traducir al pie de la letra «la CPU escribe y la GPU lee», normal en memoria unificada.
 
-**Cómo se comprueba.** El shader suma cada tesela que lee y la CPU compara, fotograma a
+<details>
+<summary><b>Cómo se comprueba</b></summary>
+
+El shader suma cada tesela que lee y la CPU compara, fotograma a
 fotograma, con lo que tocaba ver: 8 417 280 teselas por ejecución y 0 mal en las cuatro, una de
 ellas con la capa de depuración (0 errores y 0 avisos). De nueve errores a propósito:
 
@@ -388,12 +423,16 @@ ellas con la capa de depuración (0 errores y 0 avisos). De nueve errores a prop
 - Quitar la espera de «siguiente» no se ve a esta velocidad. Repitiendo seis veces cada copia
   para que dure más que el fotograma, sí; y el búfer compartido, en todas las combinaciones.
 
+</details>
+
 > [!NOTE]
 > Es sintético: el shader lee con `Load`, sin filtrado, mips ni texturas comprimidas; no hay
 > descompresión, y el fotograma es corto. No se ha ejecutado en WARP, donde no tendría sentido
 > medir PCIe.
 
-**Disco.** `--disk DIR` crea en esa carpeta un archivo de 2 GB con 32 768 teselas distintas, lo lee
+### Disco
+
+`--disk DIR` crea en esa carpeta un archivo de 2 GB con 32 768 teselas distintas, lo lee
 sin la caché de Windows y sin copias intermedias, del SSD al búfer de subida, y Windows lo borra al
 cerrarse. Son tres ejecuciones en un NVMe PCIe 3.0 (Crucial P3) con el 1 % libre. Lecturas al azar:
 
@@ -406,6 +445,14 @@ cerrarse. Son tres ejecuciones en un NVMe PCIe 3.0 (Crucial P3) con el 1 % libre
 
 El mismo fotograma de antes, a 60 fps (16,67 ms), con teselas al azar, la carga emulada y la cola
 de copia. «Tarde» cuenta los fotogramas que se pasan más de un 5 %, de 399:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/disk-dark.svg">
+  <img alt="Fotogramas tarde de 399: casi ninguno hasta 48 MB; con 64 MB, 399 leyendo en el mismo fotograma y 116–133 con 2 fotogramas de antelación" src="assets/disk-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Tabla con todas las cifras</b></summary>
 
 | MB por fotograma | Origen | ms de CPU al pedir | ms de espera al disco, p50 / p99 | ms por fotograma, p50 / p99 | Tarde |
 |---|---|---|---|---|---|
@@ -422,6 +469,8 @@ de copia. «Tarde» cuenta los fotogramas que se pasan más de un 5 %, de 399:
 | 64 | disco, mismo fotograma | 8,9–9,0 | 10,9–11,0 / 12,3–13,0 | 20,6–20,7 / 22,4–22,9 | 399 |
 | 64 | disco, 2 fotogramas antes | 8,8–9,1 | 1,1–2,3 / 25,6–27,8 | 16,7 / 34,7–38,4 | 116–133 |
 
+</details>
+
 - **El disco es el cuello de botella, no PCIe:** da 3,4 GB/s y PCIe, 23 GB/s.
 - **El límite:** a 60 fps caben unos 54 MB por fotograma. Con 48 casi todo llega a tiempo; con 64,
   todos los fotogramas llegan tarde si se lee en el mismo. Sony anuncia 5,5 GB/s para la PS5.
@@ -432,6 +481,9 @@ de copia. «Tarde» cuenta los fotogramas que se pasan más de un 5 %, de 399:
   lecturas de 4 MB, 3,0–3,1 ms. Aquí lo paga el hilo del fotograma.
 - **Frente a H1:** emular la divergencia añade 2,9 ms; leer 16 MB en el mismo fotograma, unos 5 ms
   entre pedir y esperar. Desde disco, el streaming sí pesa más.
+
+<details>
+<summary><b>Cómo se comprueba</b></summary>
 
 Cada ejecución comprueba 5 624 064 teselas, 0 mal en las cuatro (una con la capa de depuración, 0
 errores y 0 avisos). De seis errores a propósito:
@@ -446,6 +498,8 @@ errores y 0 avisos). De seis errores a propósito:
 Quitar la marca que evita la caché de Windows sube la lectura de 4 MB a 6,0 GB/s: las cifras
 anteriores salen del SSD y no de la memoria.
 
+</details>
+
 > [!NOTE]
 > El archivo está recién escrito, y en un SSD QLC los datos antiguos pueden leerse más despacio. No
 > hay DirectStorage ni descompresión en GPU, y la segunda ejecución midió más lentas las lecturas
@@ -455,10 +509,20 @@ anteriores salen del SSD y no de la memoria.
 
 ## H3: texturas
 
-**Formatos BC.** `--bc` sube texturas comprimidas en bloques, las lee sin filtrar en un shader y compara los bits con
+### Formatos BC
+
+`--bc` sube texturas comprimidas en bloques, las lee sin filtrar en un shader y compara los bits con
 una referencia de CPU: 262 144 bloques por formato (4 194 304 texeles). BC4 y BC5 cubren todos los
 pares de extremos con todos los índices; BC6H y BC7, todos los modos, incluidos los reservados. Tarda
 unos 3 segundos. El error es en 1/255 (1/127 con signo) frente a la interpolación ideal:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bc-dark.svg">
+  <img alt="Error máximo al decodificar BC: hasta 7,09 pasos en la RTX y 1,65 en WARP; 0 en BC6H y BC7" src="assets/bc-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Tabla con todas las cifras</b></summary>
 
 | Formato | RTX: error máx. | RTX: a más de 1 | La RTX es idéntica a | WARP: error máx. | WARP: a más de 1 |
 |---|---|---|---|---|---|
@@ -475,6 +539,8 @@ unos 3 segundos. El error es en 1/255 (1/127 con signo) frente a la interpolaci�
 «Idéntica» es el 100 % de los texeles, bit a bit, con los cuatro canales. Las fórmulas de NVIDIA y AMD
 son las que publica [rgbcx](https://github.com/richgel999/bc7enc_rdo/blob/master/rgbcx.cpp).
 
+</details>
+
 - **BC6H y BC7 no son un problema:** la especificación pide exactitud y los dos adaptadores la
   cumplen, con una referencia escrita aparte.
 - **BC1 a BC5 sí dependen del fabricante:** en bloques al azar, la RTX se aparta hasta 7 pasos del
@@ -488,6 +554,9 @@ son las que publica [rgbcx](https://github.com/richgel999/bc7enc_rdo/blob/master
 - **Un caso ambiguo:** con extremos con signo -127 y -128, el índice 7 vale 1 en la RTX y -1 en WARP,
   según se saturen antes o después de compararlos. Ese par no cuenta en el veredicto.
 
+<details>
+<summary><b>Qué da PASS y cómo se comprueba</b></summary>
+
 **Qué da PASS:** BC6H y BC7 idénticos a la referencia, y BC1 a BC5 a menos de 8 pasos del ideal, un
 margen propio que solo descarta errores gruesos. Los diez formatos pasan en la RTX y en WARP: 100
 ejecuciones iguales en la GPU y 3 en WARP, con 0 errores y 0 avisos de la capa de depuración.
@@ -497,12 +566,16 @@ de BC6H y modelo de NVIDIA) se detectan 6264. Los 59 restantes no cambian ningú
 piden un bit fuera del bloque, que aquí vale cero, y 8 pesos de la alfa de BC3 que el redondeo
 absorbe. Otros ocho errores (siete en el programa y uno en el shader) dan FAIL en los dos adaptadores.
 
+</details>
+
 > [!NOTE]
 > Los bloques son al azar, no imágenes: exageran la distancia entre extremos. La fórmula de AMD no se
 > ha comprobado en una GPU AMD, ni se sabe cómo interpola la consola BC3, BC4 y BC5. No se han mirado
 > sRGB ni las texturas BC filtradas, y el modelo de NVIDIA solo se ha ajustado en esta RTX.
 
-**Filtrado.** `--filter` filtra una textura de 64 x 64 con 7 niveles en coordenadas y LOD al azar, con
+### Filtrado
+
+`--filter` filtra una textura de 64 x 64 con 7 niveles en coordenadas y LOD al azar, con
 los cinco modos de direccionamiento, y compara con la CPU: 262 144 muestras por combinación de
 formato, filtro y modo, unos 3 segundos. El error, máximo / medio, es en 1/256 del mayor texel que
 interviene, frente al filtrado ideal:
@@ -526,6 +599,9 @@ interviene, frente al filtrado ideal:
   WARP, 0,000. Si interviene algún texel de 0,125 o más, la suma no conserva nada por debajo de 2^-18. Se
   comprobó aparte con otras 12 texturas, casi todas oscuras: 15,7 millones de muestras, todas idénticas.
 
+<details>
+<summary><b>Qué da PASS y cómo se comprueba</b></summary>
+
 **Qué da PASS:** no pasar de 4/256 en ninguna combinación, un margen propio. Las 15 combinaciones de
 formato y filtro pasan en la RTX y en WARP: 100 ejecuciones iguales en la GPU y 3 en WARP, con 0
 errores y 0 avisos de la capa de depuración. Al elegir un solo nivel no cuentan las muestras a menos
@@ -534,11 +610,15 @@ de 1/256 del empate, donde WARP y la RTX toman niveles distintos.
 De 17 errores a propósito (14 en la referencia y 3 en el shader), los 17 dan FAIL en los dos
 adaptadores. Otros 25 en el modelo de la RTX, como cambiar un redondeo o un bit, bajan todos del 100 %.
 
+</details>
+
 > [!NOTE]
 > Solo texturas cuadradas de lado potencia de dos, valores positivos, un canal y LOD explícito. No se
 > han mirado las texturas BC con niveles ni cómo filtra AMD. El modelo es empírico, de esta RTX.
 
-**LOD y anisótropo.** `--lod` usa una textura en la que cada nivel vale su número, así que lo que devuelve
+### LOD y anisótropo
+
+`--lod` usa una textura en la que cada nivel vale su número, así que lo que devuelve
 es el LOD elegido. Con 262 144 derivadas al azar por fila lo compara con la especificación de D3D11, que
 admite aproximaciones. Error en niveles:
 
@@ -560,20 +640,35 @@ admite aproximaciones. Error en niveles:
   par, y las dos de los extremos con el peso que falte (error de 0,002 como mucho). WARP toma siempre el
   máximo de muestras en una huella algo más estrecha, y difiere de la caja hasta en 0,056.
 
+<details>
+<summary><b>Qué da PASS y cómo se comprueba</b></summary>
+
 **Qué da PASS:** no pasar de 1 nivel frente a la especificación, derivadas automáticas iguales y pesos que
 sumen 1 dentro de la huella; los márgenes son propios. Pasan los dos: 100 ejecuciones iguales en la GPU
 y 3 en WARP, con 0 errores y 0 avisos de la capa de depuración. Los 14 errores a propósito (10 en la
 referencia y 4 en el shader) dan FAIL en los dos, y otros 9 en el modelo de la RTX empeoran el parecido.
+
+</details>
 
 > [!NOTE]
 > El modelo es empírico, de esta RTX con los ajustes actuales de su driver. La huella solo se ha mirado en
 > horizontal y en el nivel 0, y las derivadas automáticas, en compute y no en píxeles. No se sabe qué hace
 > AMD.
 
-**Coste de imitar a otra GPU.** Si hace falta el BC1 de AMD bit a bit, el hardware de la RTX no sirve.
+### Coste de imitar a otra GPU
+
+Si hace falta el BC1 de AMD bit a bit, el hardware de la RTX no sirve.
 `--emulate` mide las salidas: decodificar y filtrar en el shader, decodificar al cargar a RGBA8, que
 ocupa 8 veces más, o pasarlo a BC7, que ocupa el doble. Son 1024 x 1024 hilos con 16 muestras bilineales cada uno, de una textura BC1, con
 coordenadas seguidas o al azar. Milisegundos, p50 de tres ejecuciones en la RTX:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/imitate-dark.svg">
+  <img alt="Coste de imitar el BC1 de otra GPU: en el shader pasa de 0,044–0,049 a 0,286–0,287 ms con coordenadas seguidas; decodificar a RGBA8 llega a 4,71–4,93 ms al azar" src="assets/imitate-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Tabla con todas las cifras</b></summary>
 
 | Variante | Iguales a la CPU, RTX | Iguales a la CPU, WARP | 2048², seguidas | 2048², al azar | 8192², seguidas | 8192², al azar |
 |---|---|---|---|---|---|---|
@@ -585,6 +680,8 @@ coordenadas seguidas o al azar. Milisegundos, p50 de tres ejecuciones en la RTX:
 | BC1 y filtro en el shader, NVIDIA (sin optimizar) | 100 % | **100 %** | 0,376–0,378 | 0,453–0,543 | 0,374–0,377 | 0,469–0,565 |
 | BC1 y filtro en el shader, AMD | 100 % | **100 %** | 0,286–0,287 | 0,549–0,552 | 0,284–0,286 | 0,566–0,571 |
 | Igual, con bloques preparados (el doble de memoria) | 100 % | **100 %** | 0,204 | 0,600–0,607 | 0,203–0,206 | 2,05–2,13 |
+
+</details>
 
 - **Se puede imitar exacto:** el shader da lo mismo que la CPU en los dos adaptadores, y con la fórmula
   de NVIDIA, lo mismo que el hardware de la RTX. En WARP el hardware no, porque filtra de otra forma.
@@ -613,10 +710,15 @@ coordenadas seguidas o al azar. Milisegundos, p50 de tres ejecuciones en la RTX:
 - **Un detalle del filtro:** en texturas de más de 4096, la RTX trunca la coordenada a 1/256 de texel
   en vez de redondearla (comprobado a mano hasta 16384).
 
+<details>
+<summary><b>Cómo se comprueba</b></summary>
+
 De 25 errores a propósito en el shader, los 25 dan FAIL en los dos adaptadores. Diez ejecuciones en la
 GPU y tres en WARP dan los mismos resultados, con 0 errores y 0 avisos de la capa de depuración. El paso a BC7 da PASS si en
 los bloques de 4 colores no pasa de 1 paso y al menos uno de cada cinco sale exacto. De 17 errores a
 propósito en él, se detectan 15; los otros dos no cambian nada en esos bloques.
+
+</details>
 
 > [!NOTE]
 > Solo hay BC1 bilineal, con el filtro de la RTX, porque el de AMD no es público. Las medidas al azar
@@ -629,6 +731,14 @@ propósito en él, se detectan 15; los otros dos no cambian nada en esos bloques
 (55, con coordenadas seguidas) y 48 MB de texturas nuevas que otro shader lee. Sin imitar nada, las
 ondas y el muestreo tardan parecido, unos 2,5 ms. Milisegundos de GPU en la RTX, seis ejecuciones de 400
 fotogramas con otras aplicaciones usando la gráfica; «suma» es el fotograma sin imitar más lo que añade cada parte por separado:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/frame-dark.svg">
+  <img alt="Milisegundos de GPU en un fotograma: 5,29–5,52 sin imitar nada, 11,46–12,30 con las ondas emuladas, 19,10–20,01 con las texturas en el shader y 25,44–26,34 con las dos cosas" src="assets/frame-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Tabla con todas las cifras</b></summary>
 
 | Ondas (H1) | Muestreo (H3) | Streaming (H2) | p50 | p99 | Suma |
 |---|---|---|---|---|---|
@@ -645,6 +755,8 @@ fotogramas con otras aplicaciones usando la gráfica; «suma» es el fotograma s
 | físicas | en el shader | cola de copia | 19,10–20,01 | 20,6–21,9 | 18,8–19,9 |
 | emuladas | en el shader | cola de copia | 25,44–26,34 | 26,6–28,2 | 24,8–26,7 |
 
+</details>
+
 - **Los costes se suman:** con la gráfica libre y el shader sin optimizar, el total no se apartaba más
   de un 1,2 % de la suma de las partes. En estas seis, con ruido, hasta un 8,3 %, sin tendencia clara.
 - **A igual trabajo de partida, pesan las texturas imitadas:** añaden 13,5–14,6 ms (19,6 sin
@@ -658,9 +770,14 @@ fotogramas con otras aplicaciones usando la gráfica; «suma» es el fotograma s
   pesa es H1. Desde disco manda H2 al pasar de 48 MB por fotograma, y si se exige igualdad bit a bit
   en BC1 a BC5, manda H3.
 
+<details>
+<summary><b>Cómo se comprueba</b></summary>
+
 Cada combinación comprueba los tres resultados: las teselas que vio el shader, lo que escribieron las
 ondas y lo que salió del muestreo. Las 12 pasan en las seis ejecuciones y en otra con la capa de
 depuración (0 errores y 0 avisos). De siete errores a propósito, los siete dan FAIL.
+
+</details>
 
 > [!NOTE]
 > Qué parte de un fotograma real hay de cada cosa no se sabe: es sintético y solo de cómputo. Las ondas
@@ -668,7 +785,9 @@ depuración (0 errores y 0 avisos). De siete errores a propósito, los siete dan
 
 ## Conformidad de imagen
 
-**Rasterizado.** `--raster` dibuja triángulos sin render target: el pixel shader apunta en un búfer qué
+### Rasterizado
+
+`--raster` dibuja triángulos sin render target: el pixel shader apunta en un búfer qué
 triángulo le ha llegado, sus muestras cubiertas, los valores interpolados y las derivadas. La CPU repite
 las cuentas con enteros. Son 8 imágenes de 1024 x 1024 por fila (2 en el recorte), unos 10 segundos:
 
@@ -694,19 +813,34 @@ las cuentas con enteros. Son 8 imágenes de 1024 x 1024 por fila (2 en el recort
 - **La interpolación no es exacta ni igual:** los valores son aproximados. La RTX se queda en 2e-5 y WARP
   en 2e-3, los dos en triángulos al azar, que incluyen algunos muy finos.
 
+<details>
+<summary><b>Qué da PASS y cómo se comprueba</b></summary>
+
 **Qué da PASS:** ni un píxel mal (en los enormes y el recorte, ninguno a más de 1/32 de un borde) y la
 interpolación (con y sin perspectiva, z, w y derivadas) a menos de 1/256, márgenes propios. Pasan los dos:
 20 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de depuración. De 35
 errores a propósito (26 en la referencia o el programa y 9 en los shaders), los 35 dan FAIL en los dos.
 
+</details>
+
 > [!NOTE]
 > Ni rasterizado conservador, ni las 16 muestras, ni los extremos de las líneas, ni los planos de recorte
 > propios. No se sabe qué hace AMD al interpolar ni si redondea los vértices igual.
 
-**Salida.** `--output` escribe colores y profundidades conocidos y compara lo que queda guardado, la mezcla
+### Salida
+
+`--output` escribe colores y profundidades conocidos y compara lo que queda guardado, la mezcla
 y la prueba de profundidad, con 262 144 píxeles por fila. La [especificación de D3D11](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm) admite 0,6
 pasos al pasar a enteros (0,5 es el redondeo ideal) y pide truncar al perder precisión en flotantes.
 Pasos máximos frente al ideal:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/output-dark.svg">
+  <img alt="Error máximo al guardar: la RTX no pasa del límite de 0,6 en ningún formato; WARP lo supera en RGBA8 SRGB (0,843) y D24 (0,750)" src="assets/output-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Tabla con todas las cifras</b></summary>
 
 | Formato | RTX | WARP |
 |---|---|---|
@@ -719,6 +853,8 @@ Pasos máximos frente al ideal:
 | R32 FLOAT y D32 FLOAT | exactos | exactos |
 | D16 UNORM | 0,561 | 0,502 |
 | D24 UNORM | 0,563 | **0,750** |
+
+</details>
 
 | Mezcla: pasos máximos | RTX: suma, resta y mínimo | RTX: alfa | RTX: producto | WARP, todas |
 |---|---|---|---|---|
@@ -743,7 +879,10 @@ Pasos máximos frente al ideal:
 - **La prueba de profundidad es exacta en los dos** con los valores ya convertidos: 0 píxeles mal con `<`,
   `<=`, `=` y `>`, aunque la segunda pasada se aparte poquísimo de la primera.
 
-**Cómo lo hace la RTX, bit a bit.** El programa compara cada resultado con un modelo ajustado a lo que
+<details>
+<summary><b>Cómo lo hace la RTX, bit a bit</b></summary>
+
+El programa compara cada resultado con un modelo ajustado a lo que
 devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 20 de mezcla y las 3 de
 profundidad:
 
@@ -760,11 +899,18 @@ profundidad:
 Las dos tablas de sRGB se miden en el propio adaptador al empezar. WARP no se parece a este modelo: por
 ejemplo, con alfa en RGBA8 coincide en el 84 %.
 
+</details>
+
+<details>
+<summary><b>Qué da PASS y cómo se comprueba</b></summary>
+
 **Qué da PASS:** 0,6 pasos en los formatos enteros, truncar en los flotantes, los NaN donde tocan, la
 profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. La RTX pasa las 45 filas y
 WARP, 41. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
 depuración. De 29 errores a propósito se detectan 28; el otro solo cambia una columna informativa. De
 otros 31 en el modelo de la RTX, 30 bajan del 100 % en alguna fila; el otro da siempre lo mismo.
+
+</details>
 
 > [!NOTE]
 > No se miran el estarcido, el ditherizado, la mezcla con varias salidas ni lógica. No se sabe

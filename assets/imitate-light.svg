@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 404" width="880" height="404" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Lo que cuesta imitar las texturas BC1 de otra GPU</title><desc id="d">Milisegundos para 1024 × 1024 hilos con 16 muestras, mediana en la RTX. Cada lado tiene su escala. Hardware, BC1: 0,044–0,049 / 0,462. Hardware, RGBA8 con BC1 de AMD: 0,046 / 4,71–4,93. Hardware, BC1 pasado a BC7: 0,045 / 1,96–2,12. Filtro en el shader: 0,121–0,122 / 0,468–0,556. Todo en el shader, NVIDIA: 0,376–0,378 / 0,469–0,565. Todo en el shader, AMD: 0,286–0,287 / 0,566–0,571. Todo, con bloques preparados: 0,204 / 2,05–2,13.</desc>
+<text x="0.0" y="24.0" fill="#0b0b0b" font-size="18" text-anchor="start" font-weight="600">Lo que cuesta imitar las texturas BC1 de otra GPU</text>
+<text x="0.0" y="47.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">Milisegundos para 1024 × 1024 hilos con 16 muestras, mediana en la RTX. Cada lado tiene su escala.</text>
+<text x="236.0" y="128.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Hardware, BC1</text>
+<text x="236.0" y="166.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Hardware, RGBA8 con BC1 de AMD</text>
+<text x="236.0" y="204.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Hardware, BC1 pasado a BC7</text>
+<text x="236.0" y="242.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Filtro en el shader</text>
+<text x="236.0" y="280.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Todo en el shader, NVIDIA</text>
+<text x="236.0" y="318.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Todo en el shader, AMD</text>
+<text x="236.0" y="356.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Todo, con bloques preparados</text>
+<text x="250.0" y="86.0" fill="#0b0b0b" font-size="14" text-anchor="start" font-weight="600">Consecutivas, textura de 2048²</text>
+<line x1="250.0" y1="104.0" x2="250.0" y2="370.0" stroke="#b5b4ae" stroke-width="1"/>
+<text x="250.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0</text>
+<line x1="300.0" y1="104.0" x2="300.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="300.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0,1</text>
+<line x1="350.0" y1="104.0" x2="350.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="350.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0,2</text>
+<line x1="400.0" y1="104.0" x2="400.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="400.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0,3</text>
+<line x1="450.0" y1="104.0" x2="450.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="450.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0,4</text>
+<path d="M250.0 113.0H269.2a4.0 4.0 0 0 1 4.0 4.0V129.0a4.0 4.0 0 0 1 -4.0 4.0H250.0Z" fill="#2a78d6"/>
+<text x="281.2" y="128.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,044–0,049</text>
+<path d="M250.0 151.0H269.0a4.0 4.0 0 0 1 4.0 4.0V167.0a4.0 4.0 0 0 1 -4.0 4.0H250.0Z" fill="#2a78d6"/>
+<text x="281.0" y="166.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,046</text>
+<path d="M250.0 189.0H268.5a4.0 4.0 0 0 1 4.0 4.0V205.0a4.0 4.0 0 0 1 -4.0 4.0H250.0Z" fill="#2a78d6"/>
+<text x="280.5" y="204.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,045</text>
+<path d="M250.0 227.0H306.8a4.0 4.0 0 0 1 4.0 4.0V243.0a4.0 4.0 0 0 1 -4.0 4.0H250.0Z" fill="#2a78d6"/>
+<text x="318.8" y="242.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,121–0,122</text>
+<path d="M250.0 265.0H434.5a4.0 4.0 0 0 1 4.0 4.0V281.0a4.0 4.0 0 0 1 -4.0 4.0H250.0Z" fill="#2a78d6"/>
+<text x="446.5" y="280.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,376–0,378</text>
+<path d="M250.0 303.0H389.2a4.0 4.0 0 0 1 4.0 4.0V319.0a4.0 4.0 0 0 1 -4.0 4.0H250.0Z" fill="#2a78d6"/>
+<text x="401.2" y="318.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,286–0,287</text>
+<path d="M250.0 341.0H348.0a4.0 4.0 0 0 1 4.0 4.0V357.0a4.0 4.0 0 0 1 -4.0 4.0H250.0Z" fill="#2a78d6"/>
+<text x="360.0" y="356.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,204</text>
+<text x="580.0" y="86.0" fill="#0b0b0b" font-size="14" text-anchor="start" font-weight="600">Al azar, textura de 8192²</text>
+<line x1="580.0" y1="104.0" x2="580.0" y2="370.0" stroke="#b5b4ae" stroke-width="1"/>
+<text x="580.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0</text>
+<line x1="620.0" y1="104.0" x2="620.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="620.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">1</text>
+<line x1="660.0" y1="104.0" x2="660.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="660.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">2</text>
+<line x1="700.0" y1="104.0" x2="700.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="700.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">3</text>
+<line x1="740.0" y1="104.0" x2="740.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="740.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">4</text>
+<line x1="780.0" y1="104.0" x2="780.0" y2="370.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="780.0" y="390.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">5</text>
+<path d="M580.0 113.0H594.5a4.0 4.0 0 0 1 4.0 4.0V129.0a4.0 4.0 0 0 1 -4.0 4.0H580.0Z" fill="#2a78d6"/>
+<text x="606.5" y="128.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,462</text>
+<path d="M580.0 151.0H768.8a4.0 4.0 0 0 1 4.0 4.0V167.0a4.0 4.0 0 0 1 -4.0 4.0H580.0Z" fill="#2a78d6"/>
+<text x="780.8" y="166.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">4,71–4,93</text>
+<path d="M580.0 189.0H657.6a4.0 4.0 0 0 1 4.0 4.0V205.0a4.0 4.0 0 0 1 -4.0 4.0H580.0Z" fill="#2a78d6"/>
+<text x="669.6" y="204.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">1,96–2,12</text>
+<path d="M580.0 227.0H596.5a4.0 4.0 0 0 1 4.0 4.0V243.0a4.0 4.0 0 0 1 -4.0 4.0H580.0Z" fill="#2a78d6"/>
+<text x="608.5" y="242.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,468–0,556</text>
+<path d="M580.0 265.0H596.7a4.0 4.0 0 0 1 4.0 4.0V281.0a4.0 4.0 0 0 1 -4.0 4.0H580.0Z" fill="#2a78d6"/>
+<text x="608.7" y="280.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,469–0,565</text>
+<path d="M580.0 303.0H598.7a4.0 4.0 0 0 1 4.0 4.0V319.0a4.0 4.0 0 0 1 -4.0 4.0H580.0Z" fill="#2a78d6"/>
+<text x="610.7" y="318.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">0,566–0,571</text>
+<path d="M580.0 341.0H659.6a4.0 4.0 0 0 1 4.0 4.0V357.0a4.0 4.0 0 0 1 -4.0 4.0H580.0Z" fill="#2a78d6"/>
+<text x="671.6" y="356.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">2,05–2,13</text>
+</svg>

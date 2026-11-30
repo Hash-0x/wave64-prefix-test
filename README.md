@@ -1,8 +1,9 @@
-<h1 align="center">wave64-prefix-test</h1>
-
-<p align="center">
-  <b>English</b> · <a href="README.es.md">Español</a>
-</p>
+<h1 align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-en-dark.svg">
+  <img alt="wave64-prefix-test. Prefix sum of 64 ones: the emulated path climbs from 0 to 63 like the CPU; the physical one restarts at index 32" src="assets/hero-en-light.svg" width="880">
+</picture>
+</h1>
 
 <p align="center">
   Can a GPU with 32-lane waves behave like one with 64?<br>
@@ -14,7 +15,12 @@
   <img alt="HLSL: SM 6.0" src="https://img.shields.io/badge/HLSL-SM%206.0-2a78d6?style=flat-square">
   <img alt="C++: 17" src="https://img.shields.io/badge/C%2B%2B-17-2a78d6?style=flat-square">
   <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
+  <img alt="tests: 32/32 PASS" src="https://img.shields.io/badge/tests-32%2F32%20PASS-0ca30c?style=flat-square">
   <img alt="status: in progress" src="https://img.shields.io/badge/status-in%20progress-eb6834?style=flat-square">
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.es.md">Español</a>
 </p>
 
 <p align="center">
@@ -31,24 +37,55 @@
   <a href="#details">Details</a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/prefix-en-dark.svg">
-  <img alt="Prefix sum of 64 ones: the emulated one reaches 63 and matches the CPU; the physical one restarts at index 32 and ends at 31" src="assets/prefix-en-light.svg" width="880">
-</picture>
-
 > [!NOTE]
 > There is also a [Spanish version](README.es.md). Code comments and program output are in
 > Spanish; quoted names such as `OMITIDA` (skipped) or `MAL` (bad) appear that way on screen.
 
 ## Progress
 
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile1-en-dark.svg"><img alt="32 of 32 wave tests are PASS" src="assets/tile1-en-light.svg" width="200"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile2-en-dark.svg"><img alt="594 of 594 deliberate errors caught" src="assets/tile2-en-light.svg" width="200"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile3-en-dark.svg"><img alt="1,048,576 values per test" src="assets/tile3-en-light.svg" width="200"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/tile4-en-dark.svg"><img alt="0 debug layer warnings" src="assets/tile4-en-light.svg" width="200"></picture>
+</p>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/card1-en-dark.svg"><img alt="H1, waves and synchronization: emulating wave64 costs from 1.2 to 8.7 times" src="assets/card1-en-light.svg" width="270"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/card2-en-dark.svg"><img alt="H2, memory and streaming: 48 MB per frame arrive from an NVMe drive at 60 fps" src="assets/card2-en-light.svg" width="270"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/card3-en-dark.svg"><img alt="H3, texture fidelity: BC6H and BC7 are exact" src="assets/card3-en-light.svg" width="270"></picture>
+</p>
+
+### Conclusions so far
+
+- With integers, the emulation is bit-for-bit identical in everything tested.
+- With float sums it is deterministic and accurate, but it cannot be guaranteed to give the
+  same bits as the original hardware.
+- Divergence is what is expensive, especially nested loops in groups of 256. Without
+  divergence, emulating sum, minimum and maximum of floats costs only ×1.2–×1.3.
+- With NaN, infinities and denormals, the translation reproduces fixed semantics, but HLSL
+  leaves several cases open and adapters differ (see "What a PASS proves").
+- These are synthetic programs: they support the idea that the hard part is wave operations
+  and synchronization, but they do not prove it.
+
+<details>
+<summary><b>The three hypotheses, in words</b></summary>
+
+| Hypothesis | Status | What is known |
+|:--|:--|:--|
+| **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
+| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
+| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both, but the RTX LOD is up to 0.74 levels away; imitating BC1 and the filter in the shader costs up to x6.5, and turning it into BC7 almost nothing, with 1 step of error in 4-color blocks |
+
+</details>
+
+<details>
+<summary><b>All the wave tests, one by one</b></summary>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/progress-en-dark.svg">
   <img alt="32 of 32 tests run are PASS and the GPU detects 594 of 594 errors. The check against real 64-lane waves is missing" src="assets/progress-en-light.svg" width="880">
 </picture>
-
-<details>
-<summary><b>View as a table, with repetitions</b></summary>
 
 | Test | Groups | RTX 4070 SUPER | WARP | Cost vs. physical |
 |:--|:-:|:-:|:-:|:-:|
@@ -77,40 +114,16 @@ Leaving the loop per individual wave is not counted: it has not been run on the 
 
 </details>
 
-### Conclusions so far
-
-- With integers, the emulation is bit-for-bit identical in everything tested.
-- With float sums it is deterministic and accurate, but it cannot be guaranteed to give the
-  same bits as the original hardware.
-- Divergence is what is expensive, especially nested loops in groups of 256. Without
-  divergence, emulating sum, minimum and maximum of floats costs only ×1.2–×1.3.
-- With NaN, infinities and denormals, the translation reproduces fixed semantics, but HLSL
-  leaves several cases open and adapters differ (see "What a PASS proves").
-- These are synthetic programs: they support the idea that the hard part is wave operations
-  and synchronization, but they do not prove it.
-
-### Where the hypothesis stands
-
-| Hypothesis | Status | What is known |
-|:--|:--|:--|
-| **H1.** The hard part is wave operations and synchronization | 🟡 In progress | Emulation is correct with integers; cost grows with divergence |
-| **H2.** Memory and streaming over PCIe weigh the most | 🟡 In progress | Reading new data over PCIe costs ×19.6–19.7; on the copy queue, uploading textures the shader reads adds at most 0.03 ms to the GPU; from an NVMe drive at 60 fps, 48 MB per frame arrive on time and 64 MB do not |
-| **H3.** The problem is resource fidelity (textures, DCC, BCPack) | 🟡 In progress | BC6H and BC7 decode exactly; BC1–BC5 are up to 7 steps of 255 from the ideal on the RTX and 1.65 on WARP; filtering, less than 3/256 on both, but the RTX LOD is up to 0.74 levels away; imitating BC1 and the filter in the shader costs up to x6.5, and turning it into BC7 almost nothing, with 1 step of error in 4-color blocks |
-
 ## What is left
+
+What could be done on this PC alone is finished. The rest needs hardware, a download or starting something big:
 
 <table>
 <tr>
-<th width="300">🟢 Can be done now</th>
-<th width="300">🟡 Needs something else</th>
-<th width="300">⚪ Not started</th>
+<th width="440">🟡 Needs something else</th>
+<th width="440">⚪ Not started</th>
 </tr>
 <tr valign="top">
-<td>
-
-Nothing pending: what is left needs hardware, a download or starting something big.
-
-</td>
 <td>
 
 - [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
@@ -336,7 +349,17 @@ Median per dispatch of 1,048,576 threads, over 5 runs:
 PCIe. The figures come from the RTX 4070 SUPER (PCIe 4.0 x16), without the debug
 layer: six runs for dynamic data and three for textures.
 
-**Dynamic data.** The same shader reads 4 MB of new data in each dispatch:
+### Dynamic data
+
+The same shader reads 4 MB of new data in each dispatch:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pcie-en-dark.svg">
+  <img alt="Reading 4 MB of new data: 16.4 us from VRAM, 189.4–190.5 copying it first and 321.5–322.6 straight over PCIe" src="assets/pcie-en-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Table with all the figures</b></summary>
 
 | Where it reads from | us per dispatch (p50) | p99 | vs. VRAM |
 |---|---|---|---|
@@ -345,7 +368,11 @@ layer: six runs for dynamic data and three for textures.
 | CPU memory, copied to VRAM first | 189.4–190.5 | 191.5–201.7 | x11.6 |
 | VRAM written by the CPU (`GPU_UPLOAD`) | not measured | — | Resizable BAR is disabled |
 
-**Textures.** Each frame uploads 64 KB tiles to a texture with 64 slices of 4 MB, a shader reads
+</details>
+
+### Textures
+
+Each frame uploads 64 KB tiles to a texture with 64 slices of 4 MB, a shader reads
 16 slices (64 MB) and the GPU runs 70 divergence dispatches. It reads what was just uploaded,
 with three policies:
 
@@ -354,6 +381,9 @@ with three policies:
 - **Copy, next frame:** the same, but it reads what the previous frame uploaded.
 
 Times in milliseconds. GPU time does not include the wait for the copy queue; frame time does:
+
+<details>
+<summary><b>Table with all the figures</b></summary>
 
 | MB per frame | Policy | GPU p50, physical load | GPU p50, emulated load | Frame p50 / p99, physical | Frame p50 / p99, emulated |
 |---|---|---|---|---|---|
@@ -368,6 +398,8 @@ Times in milliseconds. GPU time does not include the wait for the copy queue; fr
 | 16 | copy, next frame | 1.38 | 4.29–4.30 | 1.4–1.5 / 1.8–2.6 | 4.3 / 4.4–4.5 |
 | 64 | copy, next frame | 1.38–1.39 | 4.30–4.31 | 5.4–5.5 / 6.9–8.1 | 5.4 / 7.2–8.0 |
 
+</details>
+
 - **The GPU:** on the direct queue each MB costs about 0.04 ms (23 GB/s). On the copy queue, GPU
   time goes up by at most 0.03 ms, even though the shader reads what was just uploaded.
 - **Waiting one more frame makes no difference:** with three frames in flight, reading in the same
@@ -379,7 +411,10 @@ Times in milliseconds. GPU time does not include the wait for the copy queue; fr
 - **Conclusion so far:** with a copy queue, streaming does not dominate. What would is a literal
   translation of "the CPU writes and the GPU reads", normal with unified memory.
 
-**How it is checked.** The shader sums each tile it reads and the CPU compares, frame by frame,
+<details>
+<summary><b>How it is checked</b></summary>
+
+The shader sums each tile it reads and the CPU compares, frame by frame,
 with what it should see: 8,417,280 tiles per run and 0 wrong in all four, one of them with the
 debug layer (0 errors and 0 warnings). Out of nine deliberate errors:
 
@@ -392,12 +427,16 @@ debug layer (0 errors and 0 warnings). Out of nine deliberate errors:
 - Removing the wait in "next frame" is not visible at this speed. Repeating each copy six times so
   that it outlasts the frame, it is; and so is the shared buffer, in all combinations.
 
+</details>
+
 > [!NOTE]
 > It is synthetic: the shader reads with `Load`, without filtering, mips or compressed textures;
 > there is no decompression, and the frame is short. It was not run on WARP, where measuring PCIe
 > would make no sense.
 
-**Disk.** `--disk DIR` creates a 2 GB file in that folder with 32,768 different tiles, reads it
+### Disk
+
+`--disk DIR` creates a 2 GB file in that folder with 32,768 different tiles, reads it
 without the Windows cache and without intermediate copies, from the SSD to the upload buffer, and
 Windows deletes it on close. Three runs on a PCIe 3.0 NVMe drive (Crucial P3) with 1% free. Random reads:
 
@@ -410,6 +449,14 @@ Windows deletes it on close. Three runs on a PCIe 3.0 NVMe drive (Crucial P3) wi
 
 The same frame as before, at 60 fps (16.67 ms), with random tiles, the emulated load and the copy
 queue. "Late" counts frames more than 5% over, out of 399:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/disk-en-dark.svg">
+  <img alt="Late frames out of 399: almost none up to 48 MB; with 64 MB, 399 when reading in the same frame and 116–133 with 2 frames of advance" src="assets/disk-en-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Table with all the figures</b></summary>
 
 | MB per frame | Source | CPU ms to request | ms waiting for the disk, p50 / p99 | ms per frame, p50 / p99 | Late |
 |---|---|---|---|---|---|
@@ -426,6 +473,8 @@ queue. "Late" counts frames more than 5% over, out of 399:
 | 64 | disk, same frame | 8.9–9.0 | 10.9–11.0 / 12.3–13.0 | 20.6–20.7 / 22.4–22.9 | 399 |
 | 64 | disk, 2 frames earlier | 8.8–9.1 | 1.1–2.3 / 25.6–27.8 | 16.7 / 34.7–38.4 | 116–133 |
 
+</details>
+
 - **The disk is the bottleneck, not PCIe:** it gives 3.4 GB/s and PCIe, 23 GB/s.
 - **The limit:** at 60 fps about 54 MB fit in a frame. With 48 almost everything arrives on time;
   with 64, every frame is late when reading in the same one. Sony advertises 5.5 GB/s for the PS5.
@@ -436,6 +485,9 @@ queue. "Late" counts frames more than 5% over, out of 399:
   3.0–3.1 ms. Here the frame thread pays for it.
 - **Compared with H1:** emulating divergence adds 2.9 ms; reading 16 MB in the same frame, about
   5 ms between requesting and waiting. From disk, streaming does weigh more.
+
+<details>
+<summary><b>How it is checked</b></summary>
 
 Each run checks 5,624,064 tiles, 0 wrong in all four (one with the debug layer, 0 errors and 0
 warnings). Out of six deliberate errors:
@@ -450,6 +502,8 @@ warnings). Out of six deliberate errors:
 Removing the flag that bypasses the Windows cache raises 4 MB reads to 6.0 GB/s: the figures above
 come from the SSD and not from memory.
 
+</details>
+
 > [!NOTE]
 > The file was just written, and on a QLC SSD older data may read more slowly. There is no
 > DirectStorage or GPU decompression, and the second run measured slower single reads, probably
@@ -459,10 +513,20 @@ come from the SSD and not from memory.
 
 ## H3: textures
 
-**BC formats.** `--bc` uploads block-compressed textures, reads them unfiltered in a shader and compares the bits with
+### BC formats
+
+`--bc` uploads block-compressed textures, reads them unfiltered in a shader and compares the bits with
 a CPU reference: 262,144 blocks per format (4,194,304 texels). BC4 and BC5 cover every pair of
 endpoints with every index; BC6H and BC7, every mode, including the reserved ones. It takes about
 3 seconds. The error is in 1/255 (1/127 when signed) against ideal interpolation:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bc-en-dark.svg">
+  <img alt="Maximum error decoding BC: up to 7.09 steps on the RTX and 1.65 on WARP; 0 in BC6H and BC7" src="assets/bc-en-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Table with all the figures</b></summary>
 
 | Format | RTX: max error | RTX: over 1 | The RTX is identical to | WARP: max error | WARP: over 1 |
 |---|---|---|---|---|---|
@@ -479,6 +543,8 @@ endpoints with every index; BC6H and BC7, every mode, including the reserved one
 "Identical" means 100% of the texels, bit by bit, with all four channels. The NVIDIA and AMD formulas
 are the ones published in [rgbcx](https://github.com/richgel999/bc7enc_rdo/blob/master/rgbcx.cpp).
 
+</details>
+
 - **BC6H and BC7 are not a problem:** the specification demands exactness and both adapters meet it,
   with a reference written separately.
 - **BC1 to BC5 do depend on the vendor:** on random blocks, the RTX is up to 7 steps away from the
@@ -492,6 +558,9 @@ are the ones published in [rgbcx](https://github.com/richgel999/bc7enc_rdo/blob/
 - **One ambiguous case:** with signed endpoints -127 and -128, index 7 is 1 on the RTX and -1 on WARP,
   depending on whether they are clamped before or after comparing. That pair is left out of the verdict.
 
+<details>
+<summary><b>What gives PASS and how it is checked</b></summary>
+
 **What gives PASS:** BC6H and BC7 identical to the reference, and BC1 to BC5 within 8 steps of the
 ideal, a margin of our own that only rules out gross errors. All ten formats pass on the RTX and on
 WARP: 100 identical runs on the GPU and 3 on WARP, with 0 debug layer errors and 0 warnings.
@@ -501,12 +570,16 @@ order and NVIDIA model), 6264 are detected. The remaining 59 change no value: 51
 a bit outside the block, which is zero here, and 8 BC3 alpha weights absorbed by rounding. Eight more
 errors (seven in the program and one in the shader) give FAIL on both adapters.
 
+</details>
+
 > [!NOTE]
 > The blocks are random, not images: they exaggerate the distance between endpoints. AMD's formula was
 > not checked on an AMD GPU, and how the console interpolates BC3, BC4 and BC5 is unknown. sRGB
 > and filtered BC textures were not looked at, and the NVIDIA model was only fitted on this RTX.
 
-**Filtering.** `--filter` filters a 64 x 64 texture with 7 levels at random coordinates and LODs, with
+### Filtering
+
+`--filter` filters a 64 x 64 texture with 7 levels at random coordinates and LODs, with
 all five addressing modes, and compares with the CPU: 262,144 samples per combination of format,
 filter and mode, about 3 seconds. The error, maximum / mean, is in 1/256 of the largest texel
 involved, against ideal filtering:
@@ -530,6 +603,9 @@ involved, against ideal filtering:
   WARP, 0.000. If any texel of 0.125 or more takes part, the sum keeps nothing below 2^-18. This was checked
   separately with another 12 textures, most of them dark: 15.7 million samples, all identical.
 
+<details>
+<summary><b>What gives PASS and how it is checked</b></summary>
+
 **What gives PASS:** staying within 4/256 in every combination, a margin of our own. All 15 combinations
 of format and filter pass on the RTX and on WARP: 100 identical runs on the GPU and 3 on WARP, with 0
 debug layer errors and 0 warnings. When choosing a single level, samples closer than 1/256 to the tie
@@ -538,11 +614,15 @@ do not count, since WARP and the RTX take different levels there.
 Out of 17 deliberate errors (14 in the reference and 3 in the shader), all 17 give FAIL on both
 adapters. Another 25 in the RTX model, such as changing a rounding or a bit, all drop below 100%.
 
+</details>
+
 > [!NOTE]
 > Only square power-of-two textures, positive values, one channel and explicit LOD. BC textures with
 > levels and how AMD filters were not looked at. The model is empirical, from this RTX.
 
-**LOD and anisotropy.** `--lod` uses a texture where each level holds its own number, so what it returns
+### LOD and anisotropy
+
+`--lod` uses a texture where each level holds its own number, so what it returns
 is the chosen LOD. With 262,144 random derivatives per row it compares it with the D3D11 specification,
 which allows approximations. Error in levels:
 
@@ -564,20 +644,35 @@ which allows approximations. Error in levels:
   two at the ends with the weight that is missing (error of 0.002 at most). WARP always takes the maximum
   number of samples in a slightly narrower footprint, and differs from the box by up to 0.056.
 
+<details>
+<summary><b>What gives PASS and how it is checked</b></summary>
+
 **What gives PASS:** staying within 1 level of the specification, equal automatic derivatives and weights
 that add up to 1 inside the footprint; the margins are our own. Both pass: 100 identical runs on the GPU
 and 3 on WARP, with 0 debug layer errors and 0 warnings. All 14 deliberate errors (10 in the reference
 and 4 in the shader) give FAIL on both, and another 9 in the RTX model make the match worse.
+
+</details>
 
 > [!NOTE]
 > The model is empirical, from this RTX with the current settings of its driver. The footprint was only
 > looked at horizontally and on level 0, and automatic derivatives, in compute and not in pixels. What
 > AMD does is unknown.
 
-**Cost of imitating another GPU.** If AMD's BC1 is needed bit by bit, the RTX hardware is no use.
+### Cost of imitating another GPU
+
+If AMD's BC1 is needed bit by bit, the RTX hardware is no use.
 `--emulate` measures the ways out: decoding and filtering in the shader, decoding to RGBA8 on load,
 which takes 8 times the memory, or turning it into BC7, which takes twice. It runs 1024 x 1024 threads with 16 bilinear samples each, from a BC1
 texture, with consecutive or random coordinates. Milliseconds, p50 of three runs on the RTX:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/imitate-en-dark.svg">
+  <img alt="Cost of imitating BC1 from another GPU: in the shader it goes from 0.044–0.049 to 0.286–0.287 ms with consecutive coordinates; decoding to RGBA8 reaches 4.71–4.93 ms with random ones" src="assets/imitate-en-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Table with all the figures</b></summary>
 
 | Variant | Equal to the CPU, RTX | Equal to the CPU, WARP | 2048², consecutive | 2048², random | 8192², consecutive | 8192², random |
 |---|---|---|---|---|---|---|
@@ -589,6 +684,8 @@ texture, with consecutive or random coordinates. Milliseconds, p50 of three runs
 | BC1 and filter in the shader, NVIDIA (not optimized) | 100% | **100%** | 0.376–0.378 | 0.453–0.543 | 0.374–0.377 | 0.469–0.565 |
 | BC1 and filter in the shader, AMD | 100% | **100%** | 0.286–0.287 | 0.549–0.552 | 0.284–0.286 | 0.566–0.571 |
 | Same, with prepared blocks (twice the memory) | 100% | **100%** | 0.204 | 0.600–0.607 | 0.203–0.206 | 2.05–2.13 |
+
+</details>
 
 - **It can be imitated exactly:** the shader gives the same as the CPU on both adapters and, with the
   NVIDIA formula, the same as the RTX hardware. On WARP the hardware does not, because it filters
@@ -619,10 +716,15 @@ texture, with consecutive or random coordinates. Milliseconds, p50 of three runs
 - **A detail of the filter:** in textures larger than 4096, the RTX truncates the coordinate to 1/256
   of a texel instead of rounding it (checked by hand up to 16384).
 
+<details>
+<summary><b>How it is checked</b></summary>
+
 Out of 25 deliberate errors in the shader, all 25 give FAIL on both adapters. Ten runs on the GPU and
 three on WARP give the same results, with 0 debug layer errors and 0 warnings. The step to BC7 gives PASS if 4-color
 blocks stay within 1 step and at least one in five comes out exact. Out of 17 deliberate errors in it, 15
 are detected; the other two change nothing in those blocks.
+
+</details>
 
 > [!NOTE]
 > There is only bilinear BC1, with the RTX filter, because AMD's is not public. Random measurements vary
@@ -635,6 +737,14 @@ are detected; the other two change nothing in those blocks.
 coordinates) and 48 MB of new textures read by another shader into the same frame. Without imitating
 anything, waves and sampling take about the same, some 2.5 ms. GPU milliseconds on the RTX, six runs
 of 400 frames with other applications using the card; "sum" is the frame without imitation plus what each part adds on its own:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/frame-en-dark.svg">
+  <img alt="GPU milliseconds in one frame: 5.29–5.52 with nothing imitated, 11.46–12.30 with emulated waves, 19.10–20.01 with textures in the shader and 25.44–26.34 with both" src="assets/frame-en-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Table with all the figures</b></summary>
 
 | Waves (H1) | Sampling (H3) | Streaming (H2) | p50 | p99 | Sum |
 |---|---|---|---|---|---|
@@ -651,6 +761,8 @@ of 400 frames with other applications using the card; "sum" is the frame without
 | physical | in the shader | copy queue | 19.10–20.01 | 20.6–21.9 | 18.8–19.9 |
 | emulated | in the shader | copy queue | 25.44–26.34 | 26.6–28.2 | 24.8–26.7 |
 
+</details>
+
 - **The costs add up:** with the card free and the shader not optimized, the total stayed within 1.2%
   of the sum of the parts. In these six, with noise, up to 8.3%, with no clear trend.
 - **For the same starting work, imitated textures weigh the most:** they add 13.5–14.6 ms (19.6
@@ -663,9 +775,14 @@ of 400 frames with other applications using the card; "sum" is the frame without
 - **Conclusion so far:** with streaming on the copy queue and hardware textures, H1 weighs the most.
   From disk, H2 rules beyond 48 MB per frame, and if BC1 to BC5 must match bit by bit, H3 rules.
 
+<details>
+<summary><b>How it is checked</b></summary>
+
 Each combination checks all three results: the tiles the shader saw, what the waves wrote and what came
 out of the sampling. All 12 pass in the six runs and in another with the debug layer (0 errors and 0 warnings). Out
 of seven deliberate errors, all seven give FAIL.
+
+</details>
 
 > [!NOTE]
 > How much of each there is in a real frame is unknown: this is synthetic and compute only. The waves
@@ -673,7 +790,9 @@ of seven deliberate errors, all seven give FAIL.
 
 ## Image conformance
 
-**Rasterization.** `--raster` draws triangles without a render target: the pixel shader writes into a
+### Rasterization
+
+`--raster` draws triangles without a render target: the pixel shader writes into a
 buffer which triangle it got, its covered samples, the interpolated values and the derivatives. The CPU
 repeats the math with integers. It is 8 images of 1024 x 1024 per row (2 for clipping), about 10 seconds:
 
@@ -699,18 +818,33 @@ repeats the math with integers. It is 8 images of 1024 x 1024 per row (2 for cli
 - **Interpolation is neither exact nor equal:** the values are approximate. The RTX stays at 2e-5 and
   WARP at 2e-3, both in random triangles, which include some very thin ones.
 
+<details>
+<summary><b>What gives PASS and how it is checked</b></summary>
+
 **What gives PASS:** not a single wrong pixel (in the huge ones and clipping, none more than 1/32 from an
 edge) and interpolation (with and without perspective, z, w and derivatives) within 1/256, margins of our
 own. Both pass: 20 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out
 of 35 deliberate errors (26 in the reference or the program and 9 in the shaders), all 35 give FAIL on both.
 
+</details>
+
 > [!NOTE]
 > No conservative rasterization, the 16 samples, the ends of the lines or custom clip planes. What AMD does when interpolating, or whether it rounds vertices the same way, is unknown.
 
-**Output.** `--output` writes known colors and depths and compares what ends up stored, blending and the
+### Output
+
+`--output` writes known colors and depths and compares what ends up stored, blending and the
 depth test, with 262,144 pixels per row. The [D3D11 specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm) allows 0.6 steps when
 converting to integers (0.5 is ideal rounding) and asks for truncation when losing precision in floats.
 Maximum steps from the ideal:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/output-en-dark.svg">
+  <img alt="Maximum error when storing: the RTX stays within the limit of 0.6 in all formats; WARP exceeds it in RGBA8 SRGB (0.843) and D24 (0.750)" src="assets/output-en-light.svg" width="880">
+</picture>
+
+<details>
+<summary><b>Table with all the figures</b></summary>
 
 | Format | RTX | WARP |
 |---|---|---|
@@ -723,6 +857,8 @@ Maximum steps from the ideal:
 | R32 FLOAT and D32 FLOAT | exact | exact |
 | D16 UNORM | 0.561 | 0.502 |
 | D24 UNORM | 0.563 | **0.750** |
+
+</details>
 
 | Blending: maximum steps | RTX: add, subtract and min | RTX: alpha | RTX: multiply | WARP, all |
 |---|---|---|---|---|
@@ -747,7 +883,10 @@ Maximum steps from the ideal:
 - **The depth test is exact on both** with the values already converted: 0 wrong pixels with `<`, `<=`,
   `=` and `>`, even though the second pass is extremely close to the first.
 
-**How the RTX does it, bit by bit.** The program compares each result with a model fitted to what it
+<details>
+<summary><b>How the RTX does it, bit by bit</b></summary>
+
+The program compares each result with a model fitted to what it
 returns. It matches in 100% of the pixels in the 16 format rows, the 20 blending ones and the 3 depth
 ones:
 
@@ -766,11 +905,18 @@ ones:
 Both sRGB tables are measured on the adapter itself at the start. WARP is not like this model: for
 example, with alpha in RGBA8 it matches in 84%.
 
+</details>
+
+<details>
+<summary><b>What gives PASS and how it is checked</b></summary>
+
 **What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth,
 blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 45 rows and WARP, 41. It
 is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 29
 deliberate errors 28 are detected; the other one only changes an informative column. Out of another
 31 in the RTX model, 30 drop below 100% in some row; the other one always gives the same.
+
+</details>
 
 > [!NOTE]
 > Stencil, dithering, and blending with several outputs or logic are not looked at. How AMD

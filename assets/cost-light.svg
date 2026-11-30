@@ -1,72 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 644" width="880" height="644" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Coste de emular wave64 frente a la ruta física</title><desc id="d">Divergencia: 64 ×3.6, 256 ×4.7. Bucles anidados: 64 ×3.8, 256 ×6.4. Tres niveles con return: 64 ×4.6, 256 ×8.7. Floats con divergencia: 64 ×3.2, 256 ×3.4. Floats en bucles anidados: 64 ×2.8, 256 ×3.9. Casos especiales: 64 ×1.3, 256 ×1.2. Especiales con divergencia: 64 ×1.7, 256 ×1.6. Especiales anidados: 64 ×1.7, 256 ×1.7.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 642" width="880" height="642" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><title id="t">Coste de emular wave64 frente a la ruta física</title><desc id="d">Tiempo de GPU por dispatch en una RTX 4070 SUPER. Menos es mejor; 1 = ruta física. Divergencia: Grupos de 64 hilos ×3,6, Grupos de 256 hilos ×4,7. Bucles anidados: Grupos de 64 hilos ×3,8, Grupos de 256 hilos ×6,4. Tres niveles con return: Grupos de 64 hilos ×4,6, Grupos de 256 hilos ×8,7. Floats con divergencia: Grupos de 64 hilos ×3,2, Grupos de 256 hilos ×3,4. Floats en bucles anidados: Grupos de 64 hilos ×2,8, Grupos de 256 hilos ×3,9. Casos especiales: Grupos de 64 hilos ×1,3, Grupos de 256 hilos ×1,2. Especiales con divergencia: Grupos de 64 hilos ×1,7, Grupos de 256 hilos ×1,6. Especiales anidados: Grupos de 64 hilos ×1,7, Grupos de 256 hilos ×1,7.</desc>
 <text x="0.0" y="24.0" fill="#0b0b0b" font-size="18" text-anchor="start" font-weight="600">Coste de emular wave64 frente a la ruta física</text>
-<text x="0.0" y="46.0" fill="#52514e" font-size="13" text-anchor="start" font-weight="400">Tiempo de GPU por dispatch en una RTX 4070 SUPER. Menos es mejor; 1 = ruta física.</text>
-<rect x="190" y="64" width="12" height="12" rx="3" fill="#2a78d6"/>
-<text x="208.0" y="74.5" fill="#52514e" font-size="12.5" text-anchor="start" font-weight="400">Grupos de 64 hilos</text>
-<rect x="360" y="64" width="12" height="12" rx="3" fill="#eb6834"/>
-<text x="378.0" y="74.5" fill="#52514e" font-size="12.5" text-anchor="start" font-weight="400">Grupos de 256 hilos</text>
-<line x1="190.0" y1="96.0" x2="190.0" y2="592.0" stroke="#b5b4ae" stroke-width="1"/>
-<text x="190.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">0</text>
-<line x1="253.0" y1="96.0" x2="253.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="253.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×1</text>
-<line x1="316.0" y1="96.0" x2="316.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="316.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×2</text>
-<line x1="379.0" y1="96.0" x2="379.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="379.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×3</text>
-<line x1="442.0" y1="96.0" x2="442.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="442.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×4</text>
-<line x1="505.0" y1="96.0" x2="505.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="505.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×5</text>
-<line x1="568.0" y1="96.0" x2="568.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="568.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×6</text>
-<line x1="631.0" y1="96.0" x2="631.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="631.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×7</text>
-<line x1="694.0" y1="96.0" x2="694.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="694.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×8</text>
-<line x1="757.0" y1="96.0" x2="757.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="757.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×9</text>
-<line x1="820.0" y1="96.0" x2="820.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
-<text x="820.0" y="611.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">×10</text>
-<text x="176.0" y="131.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Divergencia</text>
-<path d="M190 106.0H412.8a4 4 0 0 1 4 4V122.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="424.8" y="120.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×3,6</text>
-<path d="M190 128.0H482.1a4 4 0 0 1 4 4V144.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="494.1" y="142.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×4,7</text>
-<text x="176.0" y="193.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Bucles anidados</text>
-<path d="M190 168.0H425.4a4 4 0 0 1 4 4V184.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="437.4" y="182.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×3,8</text>
-<path d="M190 190.0H589.2a4 4 0 0 1 4 4V206.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="601.2" y="204.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×6,4</text>
-<text x="176.0" y="255.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Tres niveles con return</text>
-<path d="M190 230.0H475.8a4 4 0 0 1 4 4V246.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="487.8" y="244.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×4,6</text>
-<path d="M190 252.0H734.1a4 4 0 0 1 4 4V268.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="746.1" y="266.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×8,7</text>
-<text x="176.0" y="317.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Floats con divergencia</text>
-<path d="M190 292.0H387.6a4 4 0 0 1 4 4V308.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="399.6" y="306.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×3,2</text>
-<path d="M190 314.0H400.2a4 4 0 0 1 4 4V330.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="412.2" y="328.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×3,4</text>
-<text x="176.0" y="379.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Floats en bucles anidados</text>
-<path d="M190 354.0H362.4a4 4 0 0 1 4 4V370.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="374.4" y="368.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×2,8</text>
-<path d="M190 376.0H431.7a4 4 0 0 1 4 4V392.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="443.7" y="390.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×3,9</text>
-<text x="176.0" y="441.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Casos especiales</text>
-<path d="M190 416.0H267.9a4 4 0 0 1 4 4V432.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="279.9" y="430.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×1,3</text>
-<path d="M190 438.0H261.6a4 4 0 0 1 4 4V454.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="273.6" y="452.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×1,2</text>
-<text x="176.0" y="503.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Especiales con divergencia</text>
-<path d="M190 478.0H293.1a4 4 0 0 1 4 4V494.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="305.1" y="492.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×1,7</text>
-<path d="M190 500.0H286.8a4 4 0 0 1 4 4V516.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="298.8" y="514.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×1,6</text>
-<text x="176.0" y="565.5" fill="#0b0b0b" font-size="13.5" text-anchor="end" font-weight="400">Especiales anidados</text>
-<path d="M190 540.0H293.1a4 4 0 0 1 4 4V556.0a4 4 0 0 1 -4 4H190Z" fill="#2a78d6"/>
-<text x="305.1" y="554.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×1,7</text>
-<path d="M190 562.0H293.1a4 4 0 0 1 4 4V578.0a4 4 0 0 1 -4 4H190Z" fill="#eb6834"/>
-<text x="305.1" y="576.5" fill="#0b0b0b" font-size="13" text-anchor="start" font-weight="600">×1,7</text>
-<line x1="253.0" y1="96.0" x2="253.0" y2="594.0" stroke="#0b0b0b" stroke-width="1.5" stroke-dasharray="4 4"/>
-<text x="253.0" y="630.0" fill="#52514e" font-size="12" text-anchor="middle" font-weight="400">ruta física</text>
+<text x="0.0" y="47.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">Tiempo de GPU por dispatch en una RTX 4070 SUPER. Menos es mejor; 1 = ruta física.</text>
+<rect x="210" y="64" width="12" height="12" rx="3" fill="#2a78d6"/>
+<text x="228.0" y="75.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">Grupos de 64 hilos</text>
+<rect x="404" y="64" width="12" height="12" rx="3" fill="#eb6834"/>
+<text x="422.0" y="75.0" fill="#52514e" font-size="13.5" text-anchor="start" font-weight="400">Grupos de 256 hilos</text>
+<line x1="210.0" y1="96.0" x2="210.0" y2="592.0" stroke="#b5b4ae" stroke-width="1"/>
+<text x="210.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">0</text>
+<line x1="267.0" y1="96.0" x2="267.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="267.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×1</text>
+<line x1="324.0" y1="96.0" x2="324.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="324.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×2</text>
+<line x1="381.0" y1="96.0" x2="381.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="381.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×3</text>
+<line x1="438.0" y1="96.0" x2="438.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="438.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×4</text>
+<line x1="495.0" y1="96.0" x2="495.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="495.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×5</text>
+<line x1="552.0" y1="96.0" x2="552.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="552.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×6</text>
+<line x1="609.0" y1="96.0" x2="609.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="609.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×7</text>
+<line x1="666.0" y1="96.0" x2="666.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="666.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×8</text>
+<line x1="723.0" y1="96.0" x2="723.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="723.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×9</text>
+<line x1="780.0" y1="96.0" x2="780.0" y2="592.0" stroke="#e3e2de" stroke-width="1"/>
+<text x="780.0" y="612.0" fill="#52514e" font-size="12.5" text-anchor="middle" font-weight="400">×10</text>
+<line x1="267.0" y1="92.0" x2="267.0" y2="595.0" stroke="#0b0b0b" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="267.0" y="633.0" fill="#0b0b0b" font-size="13" text-anchor="middle" font-weight="600">ruta física</text>
+<text x="196.0" y="132.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Divergencia</text>
+<path d="M210.0 105.0H411.2a4.0 4.0 0 0 1 4.0 4.0V121.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="423.2" y="120.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×3,6</text>
+<path d="M210.0 127.0H473.9a4.0 4.0 0 0 1 4.0 4.0V143.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="485.9" y="142.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×4,7</text>
+<text x="196.0" y="194.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Bucles anidados</text>
+<path d="M210.0 167.0H422.6a4.0 4.0 0 0 1 4.0 4.0V183.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="434.6" y="182.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×3,8</text>
+<path d="M210.0 189.0H570.8a4.0 4.0 0 0 1 4.0 4.0V205.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="582.8" y="204.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×6,4</text>
+<text x="196.0" y="256.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Tres niveles con return</text>
+<path d="M210.0 229.0H468.2a4.0 4.0 0 0 1 4.0 4.0V245.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="480.2" y="244.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×4,6</text>
+<path d="M210.0 251.0H701.9a4.0 4.0 0 0 1 4.0 4.0V267.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="713.9" y="266.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×8,7</text>
+<text x="196.0" y="318.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Floats con divergencia</text>
+<path d="M210.0 291.0H388.4a4.0 4.0 0 0 1 4.0 4.0V307.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="400.4" y="306.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×3,2</text>
+<path d="M210.0 313.0H399.8a4.0 4.0 0 0 1 4.0 4.0V329.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="411.8" y="328.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×3,4</text>
+<text x="196.0" y="380.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Floats en bucles anidados</text>
+<path d="M210.0 353.0H365.6a4.0 4.0 0 0 1 4.0 4.0V369.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="377.6" y="368.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×2,8</text>
+<path d="M210.0 375.0H428.3a4.0 4.0 0 0 1 4.0 4.0V391.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="440.3" y="390.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×3,9</text>
+<text x="196.0" y="442.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Casos especiales</text>
+<path d="M210.0 415.0H280.1a4.0 4.0 0 0 1 4.0 4.0V431.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="292.1" y="430.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×1,3</text>
+<path d="M210.0 437.0H274.4a4.0 4.0 0 0 1 4.0 4.0V453.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="286.4" y="452.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×1,2</text>
+<text x="196.0" y="504.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Especiales con divergencia</text>
+<path d="M210.0 477.0H302.9a4.0 4.0 0 0 1 4.0 4.0V493.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="314.9" y="492.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×1,7</text>
+<path d="M210.0 499.0H297.2a4.0 4.0 0 0 1 4.0 4.0V515.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="309.2" y="514.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×1,6</text>
+<text x="196.0" y="566.0" fill="#0b0b0b" font-size="14" text-anchor="end" font-weight="400">Especiales anidados</text>
+<path d="M210.0 539.0H302.9a4.0 4.0 0 0 1 4.0 4.0V555.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#2a78d6"/>
+<text x="314.9" y="554.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×1,7</text>
+<path d="M210.0 561.0H302.9a4.0 4.0 0 0 1 4.0 4.0V577.0a4.0 4.0 0 0 1 -4.0 4.0H210.0Z" fill="#eb6834"/>
+<text x="314.9" y="576.0" fill="#0b0b0b" font-size="13.5" text-anchor="start" font-weight="600">×1,7</text>
 </svg>
