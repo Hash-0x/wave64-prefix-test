@@ -12,6 +12,7 @@
   <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
   <img alt="pruebas: 32/32 PASS" src="https://img.shields.io/badge/pruebas-32%2F32%20PASS-0ca30c?style=flat-square">
   <img alt="estado: en progreso" src="https://img.shields.io/badge/estado-en%20progreso-eb6834?style=flat-square">
+  <a href="https://github.com/Hash-0x/wave64-prefix-test/actions/workflows/warp.yml"><img alt="WARP: pruebas automáticas" src="https://img.shields.io/github/actions/workflow/status/Hash-0x/wave64-prefix-test/warp.yml?branch=main&style=flat-square&label=WARP"></a>
   <a href="LICENSE"><img alt="licencia: MIT" src="https://img.shields.io/badge/licencia-MIT-2a78d6?style=flat-square"></a>
 </p>
 
@@ -166,6 +167,9 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 .\build.bat
 .\build\bin\wave64_prefix_test.exe
 ```
+
+En cada cambio, GitHub Actions lo compila y pasa las 32 pruebas y `--bc`, `--filter`, `--emulate`, `--lod`, `--raster` y
+`--output` en WARP. Allí no hay GPU: ni resultados de la RTX, ni tiempos, ni capa de depuración.
 
 <details>
 <summary><b>Opciones y códigos de salida</b></summary>
@@ -1135,6 +1139,7 @@ comparación nativa OMITIDA si el rango de onda es [32, 32].
 
 ```
 wave64-prefix-test/
+├── .github/workflows/warp.yml    pruebas automáticas en WARP
 ├── LICENSE                       MIT
 ├── CMakeLists.txt
 ├── build.bat                     compila sin CMake

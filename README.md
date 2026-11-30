@@ -12,6 +12,7 @@
   <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
   <img alt="tests: 32/32 PASS" src="https://img.shields.io/badge/tests-32%2F32%20PASS-0ca30c?style=flat-square">
   <img alt="status: in progress" src="https://img.shields.io/badge/status-in%20progress-eb6834?style=flat-square">
+  <a href="https://github.com/Hash-0x/wave64-prefix-test/actions/workflows/warp.yml"><img alt="WARP: automatic tests" src="https://img.shields.io/github/actions/workflow/status/Hash-0x/wave64-prefix-test/warp.yml?branch=main&style=flat-square&label=WARP"></a>
   <a href="LICENSE"><img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-2a78d6?style=flat-square"></a>
 </p>
 
@@ -170,6 +171,9 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 .\build.bat
 .\build\bin\wave64_prefix_test.exe
 ```
+
+On every change, GitHub Actions builds it and runs the 32 tests and `--bc`, `--filter`, `--emulate`, `--lod`, `--raster`
+and `--output` on WARP. There is no GPU there: no RTX results, no timings and no debug layer.
 
 <details>
 <summary><b>Options and exit codes</b></summary>
@@ -1142,6 +1146,7 @@ comparison OMITIDA (skipped) if the wave range is [32, 32].
 
 ```
 wave64-prefix-test/
+├── .github/workflows/warp.yml    automatic tests on WARP
 ├── LICENSE                       MIT
 ├── CMakeLists.txt
 ├── build.bat                     builds without CMake
