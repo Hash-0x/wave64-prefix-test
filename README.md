@@ -190,7 +190,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --frame       instead of the tests, measures H1, H2 and H3 in one frame; about 2 minutes
   --lod         instead of the tests, compares LOD and anisotropy with the CPU (H3)
   --raster      instead of the tests, compares rasterization with the CPU
-  --output      instead of the tests, compares output formats, blending and depth
+  --output      instead of the tests, compares output formats, blending, compositing and depth
 ```
 
 | Code | Meaning |
@@ -214,7 +214,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 69 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 70 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -873,14 +873,24 @@ Maximum steps from the ideal:
 | RGBA8 SRGB | 1.77 | 1.40 | 0.76 | 0.58 |
 | RGBA16 FLOAT, of 1/1024 | 0.25 | 0.25 | 0.25 | 0.38 |
 
+| A black layer over a 188, both RGBA8 SRGB | The 188 as read, RTX | WARP | Alpha 0 | Alpha 128 | Alpha 255 |
+|---|---|---|---|---|---|
+| Read UNORM, store UNORM | 0.737 | 0.737 | 188 | 94 | 0 |
+| Read sRGB, store UNORM | 0.504 | 0.503 | **128** | **64** | 0 |
+| Read sRGB, store sRGB | 0.504 | 0.503 | 188 | **137** | 0 |
+| Read sRGB, encode in the shader, store UNORM | 0.504 | 0.503 | 188 | 94 | 0 |
+
 - **MSAA resolve is the rounded mean:** in RGBA8, exact except for which way ties go. In sRGB both average in
   linear space, and the RTX is up to 1.77 steps away.
 - **The RTX meets the specification everywhere, using up the margin:** it rounds 1/16 of a step before or
   after the ideal. So 2.8% of the values of an RGBA8 ramp do not come out the same as on WARP.
 - **Blending shows more:** with alpha in RGBA8, 84.1% of the RTX results are the ideal ones, and in sRGB
   80.9%. The specification only asks to compute with the precision of the format or more.
-- **Where you blend matters more than how it rounds:** a black layer with premultiplied alpha 128 over a 188 leaves 94
-  in UNORM and 137 in sRGB, on both. If sRGB is decoded and not encoded back, 64.
+- **Where you blend matters more than how it rounds:** these four ways of compositing two
+  planes leave 64, 94 or 137, the same on both. The first and the last one end up equal: only what is read tells
+  them apart. Neither says which one another system uses.
+- **Reading an sRGB texture as UNORM is valid here:** both adapters support `CastingFullyTypedFormatSupported` and
+  the debug layer does not complain. It does with a view from another family, such as R32 FLOAT.
 - **WARP does not comply in four rows:** the two sRGB ones, D24 and NaN in SNORM, which do not become 0.
 - **The depth test is exact on both** with the values already converted: 0 wrong pixels with `<`, `<=`,
   `=` and `>`, even though the second pass is extremely close to the first.
@@ -889,8 +899,8 @@ Maximum steps from the ideal:
 <summary><b>How the RTX does it, bit by bit</b></summary>
 
 The program compares each result with a model fitted to what it
-returns. It matches in 100% of the pixels in the 16 format rows, the 24 blending ones and the 3 depth
-ones:
+returns. It matches in 100% of the pixels in the 16 format rows, the 24 blending ones, the 4
+compositing ones and the 3 depth ones:
 
 - **To integers:** it truncates the value to 4 bits more than the format and from there goes to the nearest
   one, with ties going down. The 2-bit alpha comes from the 10-bit code, and in sRGB it uses a table of
@@ -913,9 +923,10 @@ example, with alpha in RGBA8 it matches in 84%.
 <summary><b>What gives PASS and how it is checked</b></summary>
 
 **What gives PASS:** 0.6 steps in integer formats, truncation in floats, NaN where it belongs, exact depth,
-blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. The RTX passes all 49 rows and WARP, 45. It
-is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 34
-deliberate errors 33 are detected; the other one only changes an informative column. Out of another
+blending within 4 steps and MSAA resolve within 2, the last two being margins of our own. In compositing, reading within 1 code and the
+three known pixels within 1. The RTX passes all 53 rows and WARP, 49. It
+is 50 identical runs on the GPU and 2 on WARP, with 0 debug layer errors and 0 warnings. Out of 50
+deliberate errors 49 are detected; the other one only changes an informative column. Out of another
 38 in the RTX model, 37 drop below 100% in some row; the other one always gives the same.
 
 </details>

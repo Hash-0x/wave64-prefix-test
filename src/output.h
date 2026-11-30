@@ -5,6 +5,7 @@
 constexpr UINT kOutputSide   = 512;  // igual en output.hlsl
 constexpr UINT kOutputPixels = kOutputSide * kOutputSide;
 constexpr double kConvertMargin = 0.6;  // pasos que la especificación de D3D11 admite al pasar a enteros (0.5 es lo ideal)
+constexpr double kSampleMargin  = 1;    // códigos al leer la textura de la composición, un margen propio
 constexpr double kResolveMargin = 2;    // pasos al resolver MSAA, un margen propio
 constexpr double kBlendMargin   = 4;    // pasos al mezclar, un margen propio: del formato o, con flotantes, del mayor operando
 
@@ -22,6 +23,7 @@ constexpr OutputFormat kR16     = {"R16 UNORM", DXGI_FORMAT_R16_UNORM, 2, 1, {16
 constexpr OutputFormat kR8s     = {"R8 SNORM", DXGI_FORMAT_R8_SNORM, 1, 1, {8}, 's'};
 constexpr OutputFormat kRgba16f = {"RGBA16 FLOAT", DXGI_FORMAT_R16G16B16A16_FLOAT, 8, 4, {16, 16, 16, 16}, 'f'};
 constexpr OutputFormat kRg11b10 = {"R11G11B10 FLOAT", DXGI_FORMAT_R11G11B10_FLOAT, 4, 3, {11, 11, 10}, 'p'};
+constexpr OutputFormat kRgba32f = {"RGBA32 FLOAT", DXGI_FORMAT_R32G32B32A32_FLOAT, 16, 4, {32, 32, 32, 32}, 'f'};
 constexpr OutputFormat kR32f    = {"R32 FLOAT", DXGI_FORMAT_R32_FLOAT, 4, 1, {32}, 'f'};
 
 // El código de un canal dentro de un texel.
@@ -203,6 +205,7 @@ float OutputDepth(UINT n, UINT pass) {
 struct OutputPass {
     ID3D12PipelineState* pso;
     UINT                 flags;
+    ID3D12DescriptorHeap* texture = nullptr;  // la que lee el shader, si lee alguna
 };
 struct OutputImages {
     std::vector<std::vector<uint8_t>> color;  // tras cada pasada, con las filas seguidas
@@ -296,6 +299,10 @@ OutputImages RunOutputPasses(Gpu& g, ID3D12RootSignature* root, const OutputForm
     for (const auto& pass : passes) {
         list->SetPipelineState(pass.pso);
         list->SetGraphicsRoot32BitConstant(1, pass.flags, 0);
+        if (pass.texture) {
+            list->SetDescriptorHeaps(1, &pass.texture);
+            list->SetGraphicsRootDescriptorTable(2, pass.texture->GetGPUDescriptorHandleForHeapStart());
+        }
         list->DrawInstanced(3, 1, 0, 0);
         copyOut(color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
     }
@@ -399,12 +406,17 @@ std::vector<uint8_t> RunResolve(Gpu& g, ID3D12RootSignature* root, ID3D12Pipelin
 
 // Devuelve cuántas filas fallan.
 size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
-    auto root = CreateStreamRootSignature(g.device.Get());
+    D3D12_STATIC_SAMPLER_DESC sd{};
+    sd.Filter   = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sd.MaxLOD   = D3D12_FLOAT32_MAX;
+    auto root = CreateStreamRootSignature(g.device.Get(), &sd);
     const std::vector<uint8_t> vs = ReadBinary(shaderDir / "output_vs.cso"), ps = ReadBinary(shaderDir / "output_ps.cso"),
-                               psDepth = ReadBinary(shaderDir / "output_ps_depth.cso"), psResolve = ReadBinary(shaderDir / "output_ps_resolve.cso");
-    auto createPso = [&](DXGI_FORMAT target, const D3D12_RENDER_TARGET_BLEND_DESC* blend, DXGI_FORMAT depth, D3D12_COMPARISON_FUNC func, bool write, UINT samples = 1) {
+                               psDepth = ReadBinary(shaderDir / "output_ps_depth.cso"), psResolve = ReadBinary(shaderDir / "output_ps_resolve.cso"),
+                               psCompose = ReadBinary(shaderDir / "output_ps_compose.cso");
+    auto createPso = [&](DXGI_FORMAT target, const D3D12_RENDER_TARGET_BLEND_DESC* blend, DXGI_FORMAT depth, D3D12_COMPARISON_FUNC func, bool write, UINT samples = 1, bool compose = false) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
-        const std::vector<uint8_t>& pixel = samples > 1 ? psResolve : depth == DXGI_FORMAT_UNKNOWN ? ps : psDepth;
+        const std::vector<uint8_t>& pixel = compose ? psCompose : samples > 1 ? psResolve : depth == DXGI_FORMAT_UNKNOWN ? ps : psDepth;
         pd.pRootSignature                  = root.Get();
         pd.VS                              = {vs.data(), vs.size()};
         pd.PS                              = {pixel.data(), pixel.size()};
@@ -563,6 +575,82 @@ size_t RunOutput(Gpu& g, const fs::path& shaderDir) {
             pad(b.name, 8);
             std::printf("| %26.4f%% | %21.4f | %20.4f%% | %s\n", percent(equal, total), worst, percent(rtx, total), pass ? "PASS" : "FAIL");
         }
+    }
+
+    // Un plano sobre otro, con las dos texturas en RGBA8 SRGB: lo que hace un compositor según cómo las lea y
+    // cómo guarde. Los tres primeros píxeles son un 188 bajo negro con alfa 0, 128 y 255.
+    struct ComposeCase {
+        const char*         name;
+        DXGI_FORMAT         view;
+        const OutputFormat* target;
+        bool                encode;     // el shader vuelve a codificar
+        int                 points[3];  // lo que deben dar los tres primeros píxeles, con 1 de margen
+    };
+    const ComposeCase composes[] = {{"leer UNORM, guardar UNORM", DXGI_FORMAT_R8G8B8A8_UNORM, &kRgba8, false, {188, 94, 0}},
+                                    {"leer SRGB, guardar UNORM", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &kRgba8, false, {128, 64, 0}},
+                                    {"leer SRGB, guardar SRGB", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &kRgba8s, false, {188, 137, 0}},
+                                    {"leer SRGB, codificar en el shader", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &kRgba8, true, {188, 94, 0}}};
+    std::vector<uint8_t> base(static_cast<size_t>(kOutputPixels) * 4), cover = base;
+    for (UINT n = 0; n < kOutputPixels; ++n) {
+        const UINT alpha = n < 3 ? n * 128 - n / 2 : Hash(n ^ 0x6a09e667u) & 255;
+        for (UINT c = 0; c < 4; ++c) {
+            const uint32_t h = Hash(n * 4 + c);
+            base[static_cast<size_t>(n) * 4 + c]  = static_cast<uint8_t>(c == 3 ? 255 : n < 3 ? 188 : h & 255);
+            cover[static_cast<size_t>(n) * 4 + c] = static_cast<uint8_t>(c == 3 ? alpha : n < 3 ? 0 : (h >> 8 & 255) * alpha / 255);
+        }
+    }
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 options{};
+    const bool casts = SUCCEEDED(g.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &options, sizeof(options))) && options.CastingFullyTypedFormatSupported;
+    std::printf("\n=== Composición: %u píxeles por fila; pasos máximos en cada etapa, y un 188 bajo negro con alfa 0, 128 y 255 ===\n", kOutputPixels);
+    pad("plano", 34);
+    std::printf(" | muestreo | guardado |  mezcla | 188 leído | alfa 0 | 128 | 255 | iguales al modelo RTX | veredicto\n");
+    for (const auto& k : composes) {
+        pad(k.name, 34);
+        if (k.view != kRgba8s.format && !casts) {
+            std::printf(" | OMITIDA: el adaptador no permite leer con otro formato\n");
+            continue;
+        }
+        const OutputFormat& f = *k.target;
+        const GpuTexture textures[] = {UploadTexture(g, kRgba8s.format, kOutputSide, {base}, k.view), UploadTexture(g, kRgba8s.format, kOutputSide, {cover}, k.view)};
+        D3D12_RENDER_TARGET_BLEND_DESC bd{};
+        bd.BlendEnable    = TRUE;
+        bd.SrcBlend       = D3D12_BLEND_ONE;
+        bd.DestBlend      = D3D12_BLEND_INV_SRC_ALPHA;
+        bd.BlendOp        = D3D12_BLEND_OP_ADD;
+        bd.SrcBlendAlpha  = D3D12_BLEND_ONE;
+        bd.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        bd.BlendOpAlpha   = D3D12_BLEND_OP_ADD;
+        auto composePso = [&](const OutputFormat& t, bool blend) {
+            return createPso(t.format, blend ? &bd : nullptr, DXGI_FORMAT_UNKNOWN, D3D12_COMPARISON_FUNC_ALWAYS, false, 1, true);
+        };
+        const auto sampled = composePso(kRgba32f, false), opaque = composePso(f, false), over = composePso(f, true);
+        ID3D12DescriptorHeap *below = textures[0].descriptors.Get(), *above = textures[1].descriptors.Get();
+        const UINT encode = k.encode ? 1 : 0;
+        // Lo leído de cada textura, lo que sale del shader y lo que queda guardado.
+        const auto values = RunOutputPasses(g, root.Get(), kRgba32f, DXGI_FORMAT_UNKNOWN, {{sampled.Get(), 0, below}, {sampled.Get(), 0, above}, {sampled.Get(), encode, below}, {sampled.Get(), encode, above}}).color;
+        const auto images = RunOutputPasses(g, root.Get(), f, DXGI_FORMAT_UNKNOWN, {{opaque.Get(), encode, below}, {over.Get(), encode, above}}).color;
+        size_t total = 0, rtx = 0;
+        double worst[3] = {};
+        for (UINT n = 0; n < kOutputPixels; ++n) {
+            const size_t at = static_cast<size_t>(n) * 4;
+            float v[4][4];
+            for (int i = 0; i < 4; ++i) std::memcpy(v[i], &values[static_cast<size_t>(i)][at * 4], 16);
+            for (UINT c = 0; c < 3; ++c) {
+                for (int i = 0; i < 2; ++i) worst[0] = std::max(worst[0], StepsOff(k.view == kRgba8s.format ? kRgba8s : kRgba8, c, v[i][c], (i == 0 ? base : cover)[at + c]));
+                const uint32_t before = images[0][at + c], got = images[1][at + c];
+                const double d = DecodeChannel(f, c, before), sum = v[3][c] + d * (1 - v[3][3]);
+                worst[1] = std::max(worst[1], StepsOff(f, c, v[2][c], before));
+                worst[2] = std::max(worst[2], std::abs(DecodeChannel(f, c, got) - sum) * 255);
+                ++total;
+                rtx += got == NvidiaBlend(f, c, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_INV_SRC_ALPHA, v[3], before, srgb);
+            }
+        }
+        float first;
+        std::memcpy(&first, values[0].data(), 4);
+        bool pass = worst[0] <= kSampleMargin && worst[1] <= kConvertMargin && worst[2] <= kBlendMargin;
+        for (int i = 0; i < 3; ++i) pass = pass && std::abs(images[1][static_cast<size_t>(i) * 4] - k.points[i]) <= 1;
+        failed += !pass;
+        std::printf(" | %8.4f | %8.4f | %7.4f | %9.5f | %6u | %3u | %3u | %20.4f%% | %s\n", worst[0], worst[1], worst[2], first, images[1][0], images[1][4], images[1][8], percent(rtx, total), pass ? "PASS" : "FAIL");
     }
 
     struct DepthCase {

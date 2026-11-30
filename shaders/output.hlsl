@@ -2,7 +2,8 @@
 //
 // Escribe en cada píxel un color y una profundidad conocidos, para comparar la mezcla, la prueba de
 // profundidad y los formatos de salida. Solo lo usa --output. Con -D VERTEX=1 es el vertex shader; con
-// -D DEPTH=1, el pixel shader también escribe la profundidad; con -D RESOLVE=1, un color por muestra.
+// -D DEPTH=1, el pixel shader también escribe la profundidad; con -D RESOLVE=1, un color por muestra; con
+// -D COMPOSE=1, lee el color de una textura.
 
 cbuffer Constants : register(b0)
 {
@@ -42,6 +43,17 @@ float4 main(float4 pos : SV_Position, uint index : SV_SampleIndex) : SV_Target
     const float4 v = float4(h & 255) / 255;
     if (kind == 0) return v;
     return float4(select(v.rgb <= 0.04045, v.rgb / 12.92, pow((v.rgb + 0.055) / 1.055, 2.4)), v.a);
+}
+#elif COMPOSE
+Texture2D<float4> gTexture : register(t0);
+SamplerState      gSampler : register(s0);
+
+// Un píxel por texel. Con el bit 0, vuelve a codificar el color en sRGB.
+float4 main(float4 pos : SV_Position) : SV_Target
+{
+    float4 v = gTexture.Sample(gSampler, pos.xy / SIDE);
+    if (gFlags & 1) v.rgb = select(v.rgb <= 0.0031308, v.rgb * 12.92, 1.055 * pow(v.rgb, 1 / 2.4) - 0.055);
+    return v;
 }
 #else
 // Enteros y potencias de dos, para que la CPU use exactamente los mismos valores.

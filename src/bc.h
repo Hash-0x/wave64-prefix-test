@@ -404,8 +404,8 @@ struct GpuTexture {
     ComPtr<ID3D12DescriptorHeap> descriptors;  // su SRV
 };
 
-// Sube una textura: cada mip, con las filas seguidas.
-GpuTexture UploadTexture(Gpu& g, DXGI_FORMAT format, UINT side, const std::vector<std::vector<uint8_t>>& mips) {
+// Sube una textura: cada mip, con las filas seguidas. `view`: el formato con que se lee, si no es el suyo.
+GpuTexture UploadTexture(Gpu& g, DXGI_FORMAT format, UINT side, const std::vector<std::vector<uint8_t>>& mips, DXGI_FORMAT view = DXGI_FORMAT_UNKNOWN) {
     ID3D12Device* dev = g.device.Get();
     const UINT count = static_cast<UINT>(mips.size());
     D3D12_HEAP_PROPERTIES hp{};
@@ -443,7 +443,12 @@ GpuTexture UploadTexture(Gpu& g, DXGI_FORMAT format, UINT side, const std::vecto
     dh.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     ComPtr<ID3D12DescriptorHeap> descriptors;
     Check(dev->CreateDescriptorHeap(&dh, IID_PPV_ARGS(&descriptors)), "CreateDescriptorHeap");
-    dev->CreateShaderResourceView(texture.Get(), nullptr, descriptors->GetCPUDescriptorHandleForHeapStart());
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format                  = view == DXGI_FORMAT_UNKNOWN ? format : view;
+    sv.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels     = count;
+    dev->CreateShaderResourceView(texture.Get(), &sv, descriptors->GetCPUDescriptorHandleForHeapStart());
 
     ID3D12GraphicsCommandList* list = g.list.Get();
     Check(g.allocator->Reset(), "ID3D12CommandAllocator::Reset");
@@ -463,7 +468,7 @@ GpuTexture UploadTexture(Gpu& g, DXGI_FORMAT format, UINT side, const std::vecto
     b.Transition.pResource   = texture.Get();
     b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     list->ResourceBarrier(1, &b);
     Check(list->Close(), "ID3D12GraphicsCommandList::Close");
     ID3D12CommandList* lists[] = {list};

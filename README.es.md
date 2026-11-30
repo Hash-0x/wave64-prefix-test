@@ -186,7 +186,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --frame       en lugar de las pruebas, mide H1, H2 y H3 en un fotograma; unos 2 minutos
   --lod         en lugar de las pruebas, compara el LOD y el anisótropo con la CPU (H3)
   --raster      en lugar de las pruebas, compara el rasterizado con la CPU
-  --output      en lugar de las pruebas, compara formatos de salida, mezcla y profundidad
+  --output      en lugar de las pruebas, compara formatos de salida, mezcla, composición y profundidad
 ```
 
 | Código | Significado |
@@ -210,7 +210,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Compilar con CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 69 shaders salen idénticos
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 70 shaders salen idénticos
 byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
@@ -869,14 +869,24 @@ Pasos máximos frente al ideal:
 | RGBA8 SRGB | 1,77 | 1,40 | 0,76 | 0,58 |
 | RGBA16 FLOAT, de 1/1024 | 0,25 | 0,25 | 0,25 | 0,38 |
 
+| Una capa negra sobre un 188, las dos en RGBA8 SRGB | El 188 leído, RTX | WARP | Alfa 0 | Alfa 128 | Alfa 255 |
+|---|---|---|---|---|---|
+| Leer UNORM, guardar UNORM | 0,737 | 0,737 | 188 | 94 | 0 |
+| Leer sRGB, guardar UNORM | 0,504 | 0,503 | **128** | **64** | 0 |
+| Leer sRGB, guardar sRGB | 0,504 | 0,503 | 188 | **137** | 0 |
+| Leer sRGB, codificar en el shader, guardar UNORM | 0,504 | 0,503 | 188 | 94 | 0 |
+
 - **Resolver MSAA es la media redondeada:** en RGBA8, exacta salvo hacia qué lado caen los empates. En sRGB se
   promedia en lineal en los dos, y la RTX se aparta hasta 1,77 pasos.
 - **La RTX cumple la especificación en todo, apurando el margen:** redondea 1/16 de paso antes o después de lo
   ideal. Así que el 2,8 % de los valores de una rampa en RGBA8 no salen iguales a los de WARP.
 - **La mezcla se nota más:** con alfa en RGBA8, el 84,1 % de los resultados de la RTX son los ideales, y
   en sRGB el 80,9 %. La especificación solo pide calcular con la precisión del formato o más.
-- **Importa más dónde se mezcla que cómo redondea:** una capa negra con alfa premultiplicado 128 sobre un 188 deja 94
-  en UNORM y 137 en sRGB, en los dos. Si se decodifica sRGB y no se vuelve a codificar, 64.
+- **Importa más dónde se mezcla que cómo redondea:** estas cuatro formas de componer dos
+  planos dejan 64, 94 o 137, igual en los dos. La primera y la última acaban igual: solo las separa lo que se lee.
+  Ninguna dice cuál usa otro sistema.
+- **Leer una textura sRGB como UNORM es válido aquí:** los dos adaptadores admiten `CastingFullyTypedFormatSupported`
+  y la capa de depuración no protesta. Sí lo hace con una vista de otra familia, como R32 FLOAT.
 - **WARP no cumple en cuatro filas:** las dos de sRGB, D24 y los NaN en SNORM, que no pasan a 0.
 - **La prueba de profundidad es exacta en los dos** con los valores ya convertidos: 0 píxeles mal con `<`,
   `<=`, `=` y `>`, aunque la segunda pasada se aparte poquísimo de la primera.
@@ -885,8 +895,8 @@ Pasos máximos frente al ideal:
 <summary><b>Cómo lo hace la RTX, bit a bit</b></summary>
 
 El programa compara cada resultado con un modelo ajustado a lo que
-devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 24 de mezcla y las 3 de
-profundidad:
+devuelve. Coincide en el 100 % de los píxeles en las 16 filas de formatos, las 24 de mezcla, las 4
+de composición y las 3 de profundidad:
 
 - **A enteros:** trunca el valor a 4 bits más que el formato y de ahí va al más cercano, con los empates hacia
   abajo. El alfa de 2 bits sale del código de 10, y en sRGB usa una tabla de 255 umbrales.
@@ -907,9 +917,10 @@ ejemplo, con alfa en RGBA8 coincide en el 84 %.
 <summary><b>Qué da PASS y cómo se comprueba</b></summary>
 
 **Qué da PASS:** 0,6 pasos en los formatos enteros, truncar en los flotantes, los NaN donde tocan, la
-profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. La RTX pasa las 49 filas y
-WARP, 45. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
-depuración. De 34 errores a propósito se detectan 33; el otro solo cambia una columna informativa. De
+profundidad exacta, la mezcla a menos de 4 pasos y resolver MSAA a menos de 2, estos dos márgenes propios. En la composición, leer a
+menos de 1 código y los tres píxeles conocidos a 1 como mucho. La RTX pasa las 53 filas y
+WARP, 49. Son 50 ejecuciones iguales en la GPU y 2 en WARP, con 0 errores y 0 avisos de la capa de
+depuración. De 50 errores a propósito se detectan 49; el otro solo cambia una columna informativa. De
 otros 38 en el modelo de la RTX, 37 bajan del 100 % en alguna fila; el otro da siempre lo mismo.
 
 </details>
