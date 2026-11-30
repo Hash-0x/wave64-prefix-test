@@ -12,6 +12,7 @@
   <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
   <img alt="tests: 32/32 PASS" src="https://img.shields.io/badge/tests-32%2F32%20PASS-0ca30c?style=flat-square">
   <img alt="status: in progress" src="https://img.shields.io/badge/status-in%20progress-eb6834?style=flat-square">
+  <a href="LICENSE"><img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-2a78d6?style=flat-square"></a>
 </p>
 
 <picture>
@@ -1141,6 +1142,7 @@ comparison OMITIDA (skipped) if the wave range is [32, 32].
 
 ```
 wave64-prefix-test/
+├── LICENSE                       MIT
 ├── CMakeLists.txt
 ├── build.bat                     builds without CMake
 ├── assets/                       charts for the READMEs (charts.py generates them)

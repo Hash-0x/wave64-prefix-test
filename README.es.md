@@ -12,6 +12,7 @@
   <img alt="Windows: 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=flat-square">
   <img alt="pruebas: 32/32 PASS" src="https://img.shields.io/badge/pruebas-32%2F32%20PASS-0ca30c?style=flat-square">
   <img alt="estado: en progreso" src="https://img.shields.io/badge/estado-en%20progreso-eb6834?style=flat-square">
+  <a href="LICENSE"><img alt="licencia: MIT" src="https://img.shields.io/badge/licencia-MIT-2a78d6?style=flat-square"></a>
 </p>
 
 <picture>
@@ -1134,6 +1135,7 @@ comparación nativa OMITIDA si el rango de onda es [32, 32].
 
 ```
 wave64-prefix-test/
+├── LICENSE                       MIT
 ├── CMakeLists.txt
 ├── build.bat                     compila sin CMake
 ├── assets/                       gráficos de los README (charts.py los genera)
