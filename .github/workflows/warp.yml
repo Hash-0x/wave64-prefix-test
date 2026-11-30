@@ -1,0 +1,30 @@
+# Compila y pasa las pruebas en WARP, el adaptador por software: las máquinas de GitHub no tienen GPU.
+name: WARP
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  warp:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: cmd
+        run: build.bat
+      - name: 32 wave tests
+        run: |
+          build\bin\wave64_prefix_test.exe --adapter 0 | Tee-Object -Variable out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $pass = ($out | Select-String ': PASS').Count
+          if ($pass -ne 32) { throw "$pass of 32 tests are PASS" }
+      - name: Textures and rasterization
+        run: |
+          foreach ($mode in 'bc', 'filter', 'emulate', 'lod', 'raster') {
+            build\bin\wave64_prefix_test.exe --adapter 0 "--$mode"
+            if ($LASTEXITCODE) { throw "--${mode}: exit code $LASTEXITCODE" }
+          }
+      - name: Output formats
+        run: |
+          build\bin\wave64_prefix_test.exe --adapter 0 --output
+          exit 0
