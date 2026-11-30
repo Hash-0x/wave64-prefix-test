@@ -1,9 +1,4 @@
-<h1 align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-en-dark.svg">
-  <img alt="wave64-prefix-test. Prefix sum of 64 ones: the emulated path climbs from 0 to 63 like the CPU; the physical one restarts at index 32" src="assets/hero-en-light.svg" width="880">
-</picture>
-</h1>
+<h1 align="center">wave64-prefix-test</h1>
 
 <p align="center">
   Can a GPU with 32-lane waves behave like one with 64?<br>
@@ -19,6 +14,11 @@
   <img alt="status: in progress" src="https://img.shields.io/badge/status-in%20progress-eb6834?style=flat-square">
 </p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-en-dark.svg">
+  <img alt="Prefix sum of 64 ones: the emulated path climbs from 0 to 63 like the CPU; the physical one restarts at index 32" src="assets/hero-en-light.svg" width="880">
+</picture>
+
 <p align="center">
   <b>English</b> · <a href="README.es.md">Español</a>
 </p>
@@ -28,10 +28,10 @@
   <a href="#what-is-left">What is left</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#getting-started">Getting started</a> ·
-  <a href="#cost">Cost</a> ·
+  <a href="#cost">Cost</a><br>
   <a href="#h2-memory-and-streaming">H2</a> ·
   <a href="#h3-textures">H3</a> ·
-  <a href="#all-three-together">All three together</a> ·
+  <a href="#all-three-together">All three</a> ·
   <a href="#image-conformance">Image</a> ·
   <a href="#what-a-pass-proves">What a PASS proves</a> ·
   <a href="#details">Details</a>

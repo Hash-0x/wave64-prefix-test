@@ -1,9 +1,4 @@
-<h1 align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-  <img alt="wave64-prefix-test. Suma prefija de 64 unos: la ruta emulada sube de 0 a 63 como la CPU; la física reinicia en el índice 32" src="assets/hero-light.svg" width="880">
-</picture>
-</h1>
+<h1 align="center">wave64-prefix-test</h1>
 
 <p align="center">
   ¿Puede una GPU con ondas de 32 lanes comportarse como una de 64?<br>
@@ -19,6 +14,11 @@
   <img alt="estado: en progreso" src="https://img.shields.io/badge/estado-en%20progreso-eb6834?style=flat-square">
 </p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img alt="Suma prefija de 64 unos: la ruta emulada sube de 0 a 63 como la CPU; la física reinicia en el índice 32" src="assets/hero-light.svg" width="880">
+</picture>
+
 <p align="center">
   <a href="README.md">English</a> · <b>Español</b>
 </p>
@@ -28,10 +28,10 @@
   <a href="#qué-falta-por-hacer">Qué falta</a> ·
   <a href="#cómo-funciona">Cómo funciona</a> ·
   <a href="#empezar">Empezar</a> ·
-  <a href="#coste">Coste</a> ·
+  <a href="#coste">Coste</a><br>
   <a href="#h2-memoria-y-streaming">H2</a> ·
   <a href="#h3-texturas">H3</a> ·
-  <a href="#las-tres-juntas">Las tres juntas</a> ·
+  <a href="#las-tres-juntas">Las tres</a> ·
   <a href="#conformidad-de-imagen">Imagen</a> ·
   <a href="#qué-demuestra-un-pass">Qué demuestra</a> ·
   <a href="#detalles">Detalles</a>

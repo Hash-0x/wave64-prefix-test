@@ -5,8 +5,8 @@ import re
 OUT = os.path.dirname(os.path.abspath(__file__))
 
 THEMES = {
-    'light': dict(ink='#0b0b0b', sub='#52514e', grid='#e3e2de', axis='#b5b4ae', a='#2a78d6', b='#eb6834', tile='#f4f4f1', good='#0ca30c', low='#d9e8f9', high='#174f96'),
-    'dark': dict(ink='#f0efec', sub='#c3c2b7', grid='#262b33', axis='#565c66', a='#3987e5', b='#d95926', tile='#161b22', good='#0ca30c', low='#15304f', high='#8abaf2'),
+    'light': dict(ink='#0b0b0b', sub='#52514e', grid='#e3e2de', axis='#b5b4ae', a='#2a78d6', b='#eb6834', tile='#f4f4f1', good='#0ca30c'),
+    'dark': dict(ink='#f0efec', sub='#c3c2b7', grid='#262b33', axis='#565c66', a='#3987e5', b='#d95926', tile='#161b22', good='#0ca30c'),
 }
 FONT = "font-family=\"system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif\""
 
@@ -56,8 +56,7 @@ EN = {
     'una onda de 64': 'one 64-lane wave',
     'Física': 'Physical',
     'dos ondas de 32': 'two 32-lane waves',
-    'Suma prefija de 64 unos: cuanto más intenso, mayor es el resultado de ese hilo':
-        'Prefix sum of 64 ones: the stronger the color, the larger the result of that thread',
+    'Suma prefija de 64 unos: el resultado de cada hilo': 'Prefix sum of 64 ones: the result of each thread',
     'pruebas de ondas en PASS': 'wave tests are PASS',
     'errores a propósito vistos': 'deliberate errors caught',
     'valores por prueba': 'values per test',
@@ -287,24 +286,24 @@ def imitate(t):
     return svg(W, B + 34, title, f'{tr(sub)} ' + ' '.join(f'{tr(n)}: {tr(a[1])} / {tr(b[1])}.' for n, a, b in IMITATE), o)
 
 
-def mix(t, f):
-    a, b = (tuple(int(t[k][i:i + 2], 16) for i in (1, 3, 5)) for k in ('low', 'high'))
-    return '#' + ''.join(f'{round(x + (y - x) * f):02x}' for x, y in zip(a, b))
-
-
 def hero(t):
-    o = [text(0, 46, 'wave64-prefix-test', t['ink'], 42, weight=700)]
-    for y, name, what, wave in ((84, 'Emulada = CPU', 'una onda de 64', 64), (150, 'Física', 'dos ondas de 32', 32)):
-        o.append(text(0, y + 16, name, t['ink'], 16, weight=600))
-        o.append(text(0, y + 36, what, t['sub'], 14))
-        X = lambda i: 160 + i * 11.1 + (10 if i >= wave else 0)
+    o = []
+    for x0, c, name, what, wave in ((0, t['a'], 'Emulada = CPU', 'una onda de 64', 64), (460, t['b'], 'Física', 'dos ondas de 32', 32)):
+        o.append(text(x0, 18, name, t['ink'], 17, weight=600))
+        o.append(text(x0, 40, what, t['sub'], 14.5))
+        gap = 14 * (64 // wave - 1)
+        B, step = 180, (420 - gap) / 64
+        X = lambda i: x0 + i * step + gap * (i // wave)
         for i in range(64):
-            o.append(f'<rect x="{X(i):.1f}" y="{y}" width="9.1" height="34" rx="2.5" fill="{mix(t, i % wave / 63)}"/>')
+            h = 2 + 1.75 * (i % wave)
+            o.append(f'<rect x="{X(i):.2f}" y="{B - h:.1f}" width="{step - 2:.2f}" height="{h:.1f}" rx="1.5" fill="{c}"/>')
         for i in range(0, 64, wave):
-            o.append(text(X(i), y + 50, '0', t['sub'], 12.5))
-            o.append(text(X(i + wave - 1) + 9.1, y + 50, str(wave - 1), t['sub'], 12.5, 'end'))
-    o.append(text(160, 226, 'Suma prefija de 64 unos: cuanto más intenso, mayor es el resultado de ese hilo', t['sub'], 13.5))
-    return svg(890, 236, 'Suma prefija de 64 unos: emulada frente a física',
+            end = X(i + wave - 1) + step - 2
+            o.append(line(X(i), B + 1, end, B + 1, t['axis']))
+            o.append(text(X(i), B + 20, '0', t['sub'], 14))
+            o.append(text(end, B - 2 - 1.75 * (wave - 1) - 8, str(wave - 1), t['ink'], 15, 'end', 600))
+    o.append(text(440, 224, 'Suma prefija de 64 unos: el resultado de cada hilo', t['sub'], 14, 'middle'))
+    return svg(880, 232, 'Suma prefija de 64 unos: emulada frente a física',
                tr('La ruta emulada sube de 0 a 63 y coincide con la CPU. La física sube de 0 a 31, vuelve a 0 en el índice 32 y termina en 31.'), o)
 
 
