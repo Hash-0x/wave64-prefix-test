@@ -1,0 +1,60 @@
+name: GPU results
+description: Share what the tests give on your graphics card
+title: "Results: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Everything here was measured on one RTX 4070 SUPER and on WARP, so results from any other card help. AMD cards that run waves of 64 lanes help the most: they can check the reference.
+
+        1. Sign in to GitHub and open the last green run of [the WARP workflow](https://github.com/Hash-0x/wave64-prefix-test/actions/workflows/warp.yml?query=branch%3Amain+is%3Asuccess). Download `wave64-prefix-test` from its Artifacts and unzip it, or build it yourself with `build.bat`.
+        2. In that folder, type `cmd` in the address bar of the File Explorer and run these two commands. They take about a minute and their output is in Spanish:
+
+        ```
+        .\wave64_prefix_test.exe --shaders shaders > results.txt
+        .\wave64_prefix_test.exe --shaders shaders --bc --filter --lod --raster --output >> results.txt
+        ```
+
+        A FAIL is a result too. If you have several cards, add `--adapter N` with the number printed at the beginning. If the driver resets or the screen freezes, do not repeat it and say so below.
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card
+      placeholder: Radeon RX 7800 XT
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver version
+      description: Device Manager, Display adapters, Properties, Driver
+      placeholder: 32.0.16.2124
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Run `winver`
+      placeholder: Windows 11, 26200
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The one shown in the run you downloaded, or the one you built
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Drop `results.txt` here, or paste its contents
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything odd
+      description: Driver resets, freezes, a run that never ended, other programs using the card

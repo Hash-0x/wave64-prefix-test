@@ -13,6 +13,13 @@ jobs:
       - name: Build
         shell: cmd
         run: build.bat
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wave64-prefix-test
+          path: |
+            build/bin/wave64_prefix_test.exe
+            build/bin/shaders
+          if-no-files-found: error
       - name: 32 wave tests
         run: |
           build/bin/wave64_prefix_test.exe --adapter 1 | Tee-Object -Variable out

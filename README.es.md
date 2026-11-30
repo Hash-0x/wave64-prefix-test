@@ -124,7 +124,7 @@ Lo que se podía hacer solo con este PC está terminado. Lo demás necesita hard
 <tr valign="top">
 <td>
 
-- [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64</sub>
+- [ ] Contrastar la referencia<br><sub>otra GPU, que admita ondas de 64: <a href="https://github.com/Hash-0x/wave64-prefix-test/issues/new?template=gpu-results.yml">¿puedes ayudar?</a></sub>
 - [ ] Detectar la salida por onda individual<br><sub>puede colgar la GPU</sub>
 - [ ] H2 con VRAM escrita por la CPU<br><sub>activar Resizable BAR en la BIOS</sub>
 - [ ] H2 con DirectStorage<br><sub>descargar su SDK</sub>
@@ -170,6 +170,9 @@ escritorio con C++**. `build.bat` localiza las herramientas con `vswhere`:
 
 En cada cambio, GitHub Actions lo compila y pasa las 32 pruebas y `--bc`, `--filter`, `--emulate`, `--lod`, `--raster` y
 `--output` en WARP. Allí no hay GPU: ni resultados de la RTX, ni tiempos, ni capa de depuración.
+
+**Pruébalo en tu gráfica:** [manda los resultados](https://github.com/Hash-0x/wave64-prefix-test/issues/new?template=gpu-results.yml). El formulario, en inglés, trae los comandos y de dónde
+descargarlo ya compilado, sin Visual Studio. Las AMD con ondas de 64 lanes son las que más ayudan.
 
 <details>
 <summary><b>Opciones y códigos de salida</b></summary>
@@ -1139,6 +1142,7 @@ comparación nativa OMITIDA si el rango de onda es [32, 32].
 
 ```
 wave64-prefix-test/
+├── .github/ISSUE_TEMPLATE        formulario para mandar resultados
 ├── .github/workflows/warp.yml    pruebas automáticas en WARP
 ├── LICENSE                       MIT
 ├── CMakeLists.txt

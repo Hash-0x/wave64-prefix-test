@@ -128,7 +128,7 @@ What could be done on this PC alone is finished. The rest needs hardware, a down
 <tr valign="top">
 <td>
 
-- [ ] Check the reference<br><sub>another GPU, with 64-lane waves</sub>
+- [ ] Check the reference<br><sub>another GPU, with 64-lane waves: <a href="https://github.com/Hash-0x/wave64-prefix-test/issues/new?template=gpu-results.yml">can you help?</a></sub>
 - [ ] Detect leaving the loop per wave<br><sub>may hang the GPU</sub>
 - [ ] H2 with VRAM written by the CPU<br><sub>enable Resizable BAR in the BIOS</sub>
 - [ ] H2 with DirectStorage<br><sub>download its SDK</sub>
@@ -174,6 +174,9 @@ with C++**. `build.bat` finds the tools through `vswhere`:
 
 On every change, GitHub Actions builds it and runs the 32 tests and `--bc`, `--filter`, `--emulate`, `--lod`, `--raster`
 and `--output` on WARP. There is no GPU there: no RTX results, no timings and no debug layer.
+
+**Run it on your card:** [share the results](https://github.com/Hash-0x/wave64-prefix-test/issues/new?template=gpu-results.yml). The form has the commands and where to download it already built,
+without Visual Studio. AMD cards with 64-lane waves help the most.
 
 <details>
 <summary><b>Options and exit codes</b></summary>
@@ -1146,6 +1149,7 @@ comparison OMITIDA (skipped) if the wave range is [32, 32].
 
 ```
 wave64-prefix-test/
+├── .github/ISSUE_TEMPLATE        form to share results
 ├── .github/workflows/warp.yml    automatic tests on WARP
 ├── LICENSE                       MIT
 ├── CMakeLists.txt
