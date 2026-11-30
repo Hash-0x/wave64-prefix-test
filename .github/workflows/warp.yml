@@ -1,4 +1,5 @@
 # Compila y pasa las pruebas en WARP, el adaptador por software: las máquinas de GitHub no tienen GPU.
+# Ahí sale dos veces; el 1 es el marcado como software, y con él --emulate no mide tiempos.
 name: WARP
 on: [push, pull_request]
 permissions:
@@ -6,7 +7,7 @@ permissions:
 jobs:
   warp:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Build
@@ -14,31 +15,32 @@ jobs:
         run: build.bat
       - name: 32 wave tests
         run: |
-          build/bin/wave64_prefix_test.exe --adapter 0 | Tee-Object -Variable out
+          build/bin/wave64_prefix_test.exe --adapter 1 | Tee-Object -Variable out
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $pass = ($out | Select-String ': PASS').Count
           if ($pass -ne 32) { throw "$pass of 32 tests are PASS" }
       - name: --bc
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: build/bin/wave64_prefix_test.exe --adapter 0 --bc
+        run: build/bin/wave64_prefix_test.exe --adapter 1 --bc
       - name: --filter
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: build/bin/wave64_prefix_test.exe --adapter 0 --filter
+        run: build/bin/wave64_prefix_test.exe --adapter 1 --filter
       - name: --emulate
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: build/bin/wave64_prefix_test.exe --adapter 0 --emulate
+        run: build/bin/wave64_prefix_test.exe --adapter 1 --emulate
       - name: --lod
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: build/bin/wave64_prefix_test.exe --adapter 0 --lod
+        run: build/bin/wave64_prefix_test.exe --adapter 1 --lod
       - name: --raster
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: build/bin/wave64_prefix_test.exe --adapter 0 --raster
-      - name: --output
+        run: build/bin/wave64_prefix_test.exe --adapter 1 --raster
+      # WARP no cumple la especificación en 4 filas: dos de sRGB, los NaN en SNORM y D24.
+      - name: --output, with 4 known failures
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: build/bin/wave64_prefix_test.exe --adapter 0 --output
+        run: |
+          build/bin/wave64_prefix_test.exe --adapter 1 --output | Tee-Object -Variable out
+          $rows = $out | Select-String 'PASS$|FAIL$' | Select-String ' [|] '
+          $fail = @($rows | Select-String 'FAIL$')
+          "$($rows.Count) rows, $($fail.Count) FAIL"
+          if ($rows.Count -ne 53 -or $fail.Count -ne 4) { exit 1 }
+          exit 0
