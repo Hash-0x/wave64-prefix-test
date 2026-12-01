@@ -206,6 +206,7 @@ struct OutputPass {
     ID3D12PipelineState* pso;
     UINT                 flags;
     ID3D12DescriptorHeap* texture = nullptr;  // la que lee el shader, si lee alguna
+    bool                  mesh = false;       // con mesh shader en vez de vértices
 };
 struct OutputImages {
     std::vector<std::vector<uint8_t>> color;  // tras cada pasada, con las filas seguidas
@@ -303,7 +304,13 @@ OutputImages RunOutputPasses(Gpu& g, ID3D12RootSignature* root, const OutputForm
             list->SetDescriptorHeaps(1, &pass.texture);
             list->SetGraphicsRootDescriptorTable(2, pass.texture->GetGPUDescriptorHandleForHeapStart());
         }
-        list->DrawInstanced(3, 1, 0, 0);
+        if (pass.mesh) {
+            ComPtr<ID3D12GraphicsCommandList6> list6;
+            Check(g.list.As(&list6), "ID3D12GraphicsCommandList6");
+            list6->DispatchMesh(1, 1, 1);
+        } else {
+            list->DrawInstanced(3, 1, 0, 0);
+        }
         copyOut(color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
     }
     if (depth) copyOut(depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);

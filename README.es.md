@@ -195,7 +195,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --lod         en lugar de las pruebas, compara el LOD y el anisótropo con la CPU (H3)
   --raster      en lugar de las pruebas, compara el rasterizado con la CPU
   --output      en lugar de las pruebas, compara formatos de salida, mezcla, composición y profundidad
-  --cache DIR   en lugar de las pruebas, carga pipelines que otro proceso guardó en DIR; cerca de 1 minuto
+  --cache DIR   en lugar de las pruebas, carga pipelines que otro proceso guardó en DIR; de 3 a 5 minutos
 ```
 
 | Código | Significado |
@@ -219,7 +219,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Compilar con CMake</b></summary>
 
-Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 72 shaders salen idénticos
+Probado con CMake 4.4.4 y Visual Studio 2022 Build Tools. Los 75 shaders salen idénticos
 byte a byte a los de `build.bat`, y el programa queda en la misma carpeta:
 
 ```powershell
@@ -942,10 +942,11 @@ otros 38 en el modelo de la RTX, 37 bajan del 100 % en alguna fila; el otro da s
 
 `--cache DIR` guarda un pipeline en un proceso y lo carga en otro, que antes crea otros samplers fijos. La textura
 distingue los tres samplers de su firma raíz: sin filtrar debe dar 0, lineal 0,25 y trilineal 1,1875. Cada lectura
-es un proceso aparte, con un pipeline que el driver no ha visto nunca. Tarda cerca de un minuto, con archivos
-temporales pequeños en DIR. En la RTX, con el driver 32.0.16.2124, si al guardar no se creó nada antes:
+es un proceso aparte, con un pipeline que el driver no ha visto nunca: de gráficos, de cómputo, de malla y, con un
+shader de 78 KB, otra vez de gráficos y de cómputo. Tarda algo más de tres minutos, con archivos temporales pequeños
+en DIR. En la RTX, con el driver 32.0.16.2124, si al guardar no se creó nada antes:
 
-| El proceso que carga crea | Gráficos | Cómputo, primera carga | Cómputo, después |
+| El proceso que carga crea | Gráficos | Cómputo, al cargar | Cómputo, 1 s después |
 |---|---|---|---|
 | nada más | bien | bien | bien |
 | otros 10 samplers, antes | **3,0625 4 4** | **3,0625 4 4** | bien |
@@ -955,27 +956,47 @@ temporales pequeños en DIR. En la RTX, con el driver 32.0.16.2124, si al guarda
 
 - **El driver acepta el pipeline y lee con otros samplers,** sin ningún error, desde `CachedPSO` y desde
   `ID3D12PipelineLibrary`. Compilado en frío sale siempre bien. Lo encontraron otros en [XCL](https://github.com/xcl-dev/xcl/issues/3044).
-- **Las 36 o 37 lecturas malas de 100 son todas las que predice su modelo:** la caché guarda el puesto de cada sampler en una
-  tabla del proceso, por orden de creación entre los que siguen vivos. Si al guardar había otros 10 antes, solo sale
-  bien cuando al cargar se crean antes los mismos 10.
-- **En cómputo se arregla solo, y eso lo esconde:** desde la segunda carga, o tras compilarlo en frío una vez, sale
-  casi siempre bien, seguramente porque el driver usa entonces su propia caché. Una prueba que compile en frío primero, o que
-  repita con el mismo shader, no lo ve. En gráficos sigue mal.
-- **WARP acierta las 100.**
+  Malla y los shaders grandes dan lo mismo en las filas que se prueban con ellos.
+- **Las 119 lecturas malas de 336 son todas las que predice su modelo:** la caché guarda el puesto de cada sampler en una
+  tabla del proceso, por orden de creación. Un puesto soltado conserva lo que tenía: se da al mismo sampler si vuelve
+  y, si no, al primero que llegue. Esto último no estaba en el modelo, que fallaba en una fila nueva.
+- **En cómputo se arregla solo, sin cambiar de pipeline,** y en gráficos y malla no: siguen mal a los 20 s. Seguramente
+  el driver usa lo guardado mientras prepara el bueno. Cuánto tarda depende del tamaño: el shader grande, que en frío
+  se compila en 0,3 s, seguía mal a los 0,2 s de cargarlo y bien a los 3 s.
+- **Una prueba puede no verlo:** si lee en cuanto carga, un segundo proceso acierta con un shader de 5 KB o menos y falla con
+  uno de 40 KB o más, también tras compilarlo en frío. Entre medias sale de una forma u otra.
+- **WARP acierta las 336.**
+
+Lo arregla un preludio, también en cómputo y nada más cargar: una firma raíz con los samplers del programa y otros,
+que todos los procesos crean antes que nada, en el mismo orden. También es [idea de otros](https://github.com/xcl-dev/xcl/issues/505).
+Si el proceso que guarda lo creó:
+
+| El proceso que carga crea | Al cargar |
+|---|---|
+| el mismo preludio | bien |
+| el mismo preludio y, después, otros 10 samplers | bien |
+| un sampler nuevo y, después, el preludio | **4 0 0,25** |
+| los samplers del preludio en otro orden | **4 4 4** |
+| nada | **0 0 0** |
+
+En malla, además, la descripción tiene que llevar la topología (`PRIMITIVE_TOPOLOGY`). Sin ella, el runtime no acepta
+lo guardado, tampoco en WARP: da `E_INVALIDARG`.
 
 <details>
 <summary><b>Qué da PASS y cómo se comprueba</b></summary>
 
 **Qué da PASS:** todas las lecturas con sus samplers, o que el driver rechace lo guardado. WARP pasa y la RTX no:
-12 de 20 filas dan FAIL, las mismas en 10 ejecuciones. En cuatro de ellas salió mal una lectura más, en cómputo tras
-compilar en frío. WARP da lo mismo en 2 ejecuciones. Hay 0 errores y 0 avisos de la capa de depuración. De 20 errores a
-propósito en el programa, el modelo y el shader, se detectan 19; el otro da siempre lo mismo.
+31 de 56 filas dan FAIL. La RTX da lo mismo, celda a celda, en 5 ejecuciones, y WARP en 2. Con otra
+copia del programa a la vez cambian unas pocas lecturas de cómputo. Hay 0 errores y 0 avisos de la capa de depuración. Se detectan
+los 31 errores a propósito en el programa, el modelo y los shaders. Debajo de cada tabla, el programa da la mediana de lo que
+tarda en crear o cargar el pipeline: en cómputo, 18 a 24 ms en frío, 1,3 a 1,7 en la primera carga y 0,5 en la segunda; con
+el shader grande, unos 300, 21 a 23 y 1.
 
 </details>
 
 > [!NOTE]
-> Una gráfica y un driver: de otros solo se sabe lo que cuentan otros. No se han mirado los pipelines de malla. Que el
-> driver use su propia caché la segunda vez se deduce de los tiempos: 0,5 ms frente a 5.
+> Una gráfica y un driver: de otros solo se sabe lo que cuentan otros. Los tiempos de espera y los tamaños salen de una
+> medida aparte, con 1 a 5 repeticiones. Que el driver prepare el bueno por detrás se deduce de ellos.
 
 ## Qué demuestra un PASS
 
@@ -1214,7 +1235,7 @@ wave64-prefix-test/
     ├── lod.hlsl                  LOD y anisótropo, de H3
     ├── raster.hlsl               vertex y pixel shader de --raster
     ├── output.hlsl               vertex y pixel shader de --output
-    ├── cache.hlsl                pixel y compute shader de --cache
+    ├── cache.hlsl                pixel, compute y mesh shader de --cache
     ├── emulate.hlsl              BC1 y filtro en el shader, de H3
     └── prefix_wave.hlsl          ruta 1 (WavePrefixSum físico) y
                                   ruta 3 ([WaveSize(64)] con -D NATIVE_WAVE64=1)

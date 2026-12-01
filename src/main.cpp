@@ -1495,7 +1495,7 @@ int Run(int argc, char** argv) {
         if (lod) bad += RunLod(g, shaderDir, f.highestSM);
         if (raster) bad += RunRaster(g, shaderDir);
         if (output) bad += RunOutput(g, shaderDir);
-        if (!cacheDir.empty()) bad += cacheCase.empty() ? RunCache(adapterIndex, debug, shaderDir, cacheDir) : RunCacheCase(g, shaderDir, cacheDir, cacheCase);
+        if (!cacheDir.empty()) bad += cacheCase.empty() ? RunCache(g, adapterIndex, debug, shaderDir, cacheDir) : RunCacheCase(g, shaderDir, cacheDir, cacheCase);
         const size_t errors = debug ? PrintDebugMessages(g.device.Get()) : 0;
         debugDump.device = nullptr;
         return bad > 0 ? kExitLogicalFail : errors > 0 ? kExitSetupError : kExitPass;

@@ -199,7 +199,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
   --lod         instead of the tests, compares LOD and anisotropy with the CPU (H3)
   --raster      instead of the tests, compares rasterization with the CPU
   --output      instead of the tests, compares output formats, blending, compositing and depth
-  --cache DIR   instead of the tests, loads pipelines that another process saved in DIR; about 1 minute
+  --cache DIR   instead of the tests, loads pipelines that another process saved in DIR; 3 to 5 minutes
 ```
 
 | Code | Meaning |
@@ -223,7 +223,7 @@ wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stre
 <details>
 <summary><b>Building with CMake</b></summary>
 
-Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 72 shaders come out byte for
+Tested with CMake 4.4.4 and Visual Studio 2022 Build Tools. The 75 shaders come out byte for
 byte identical to those of `build.bat`, and the program ends up in the same folder:
 
 ```powershell
@@ -948,10 +948,11 @@ deliberate errors 49 are detected; the other one only changes an informative col
 
 `--cache DIR` saves a pipeline in one process and loads it in another one, which creates other static samplers
 first. The texture tells apart the three samplers of its root signature: point must give 0, linear 0.25 and
-trilinear 1.1875. Each read is a process of its own, with a pipeline the driver has never seen. It takes about a
-minute, with small temporary files in DIR. On the RTX, with driver 32.0.16.2124, when nothing was created before saving:
+trilinear 1.1875. Each read is a process of its own, with a pipeline the driver has never seen: graphics, compute,
+mesh and, with a 78 KB shader, graphics and compute again. It takes a bit over three minutes, with small temporary files
+in DIR. On the RTX, with driver 32.0.16.2124, when nothing was created before saving:
 
-| The process that loads creates | Graphics | Compute, first load | Compute, later |
+| The process that loads creates | Graphics | Compute, on load | Compute, 1 s later |
 |---|---|---|---|
 | nothing else | right | right | right |
 | 10 other samplers, before | **3.0625 4 4** | **3.0625 4 4** | right |
@@ -961,27 +962,47 @@ minute, with small temporary files in DIR. On the RTX, with driver 32.0.16.2124,
 
 - **The driver accepts the pipeline and reads with other samplers,** without any error, from `CachedPSO` and from
   `ID3D12PipelineLibrary`. Compiled cold it is always right. Others found it in [XCL](https://github.com/xcl-dev/xcl/issues/3044).
-- **The 36 or 37 wrong reads out of 100 are all the ones their model predicts:** the cache keeps the place of each sampler in a
-  table of the process, by order of creation among those alive. With 10 others created before saving, it is only right
-  if the same 10 are created before loading.
-- **In compute it fixes itself, and that hides it:** from the second load on, or after compiling it cold once, it is
-  almost always right, surely because the driver then uses its own cache. A test that compiles cold first, or that repeats with the
-  same shader, does not see it. In graphics it stays wrong.
-- **WARP is right in all 100.**
+  Mesh and the large shaders give the same in the rows tested with them.
+- **The 119 wrong reads out of 336 are all the ones their model predicts:** the cache keeps the place of each sampler in a
+  table of the process, by order of creation. A released place keeps what it had: it goes to the same sampler if it
+  comes back and, if not, to the first one that arrives. That last part was not in the model, which failed on a new row.
+- **In compute it fixes itself, with the same pipeline,** and in graphics and mesh it does not: they are still wrong after 20 s.
+  The driver surely uses what was saved while it prepares the good one. How long it takes depends on the size: the large
+  shader, which takes 0.3 s to compile cold, was still wrong 0.2 s after loading it and right after 3 s.
+- **A test may miss it:** if it reads as soon as it loads, a second process is right with a shader of 5 KB or less and wrong
+  with one of 40 KB or more, also after compiling it cold. In between it comes out one way or the other.
+- **WARP is right in all 336.**
+
+A prelude fixes it, in compute and right on load too: a root signature with the program's samplers and others, which
+every process creates before anything else, in the same order. That is [an idea from others](https://github.com/xcl-dev/xcl/issues/505) as well.
+If the process that saves created it:
+
+| The process that loads creates | On load |
+|---|---|
+| the same prelude | right |
+| the same prelude and, after it, 10 other samplers | right |
+| a new sampler and, after it, the prelude | **4 0 0.25** |
+| the samplers of the prelude in another order | **4 4 4** |
+| nothing | **0 0 0** |
+
+In mesh, besides, the description must carry the topology (`PRIMITIVE_TOPOLOGY`). Without it the runtime does not
+accept what was saved, on WARP either: it gives `E_INVALIDARG`.
 
 <details>
 <summary><b>What gives PASS and how it is checked</b></summary>
 
 **What gives PASS:** every read with its own samplers, or that the driver rejects what was saved. WARP passes and the
-RTX does not: 12 of 20 rows FAIL, the same ones in 10 runs. In four of them one more read was wrong, in compute after
-compiling cold. WARP gives the same in 2 runs. There are 0 debug layer errors and 0 warnings. Out of 20 deliberate
-errors in the program, the model and the shader, 19 are detected; the other one always gives the same.
+RTX does not: 31 of 56 rows FAIL. The RTX gives the same, cell by cell, in 5 runs, and WARP in 2. With another
+copy of the program at the same time a few compute reads change. There are 0 debug layer errors and 0 warnings. All 31
+deliberate errors in the program, the model and the shaders are detected. Below each table, the program prints the median of
+what it takes to create or load the pipeline: in compute, 18 to 24 ms cold, 1.3 to 1.7 on the first load and 0.5 on the
+second; with the large shader, about 300, 21 to 23 and 1.
 
 </details>
 
 > [!NOTE]
-> One card and one driver: whether it happens on others is only known from what others report. Mesh pipelines were not
-> looked at. That the driver uses its own cache the second time is a deduction from the times: 0.5 ms versus 5.
+> One card and one driver: whether it happens on others is only known from what others report. The waiting times and the
+> sizes come from a separate measurement, with 1 to 5 repeats. That the driver prepares the good one behind is deduced from them.
 
 ## What a PASS proves
 
@@ -1221,7 +1242,7 @@ wave64-prefix-test/
     ├── lod.hlsl                  H3 LOD and anisotropy
     ├── raster.hlsl               vertex and pixel shader for --raster
     ├── output.hlsl               vertex and pixel shader for --output
-    ├── cache.hlsl                pixel and compute shader for --cache
+    ├── cache.hlsl                pixel, compute and mesh shader for --cache
     ├── emulate.hlsl              BC1 and filter in the shader, H3
     └── prefix_wave.hlsl          path 1 (physical WavePrefixSum) and
                                   path 3 ([WaveSize(64)] with -D NATIVE_WAVE64=1)
