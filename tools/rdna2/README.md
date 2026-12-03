@@ -2,9 +2,9 @@
 
 Prototipo para fragmentos sintéticos gfx1030 wave64, con todos los hilos inicialmente activos.
 Lee **bytes de instrucciones RDNA 2 reales**, genera HLSL y lo compila con DXC.
-No ejecuta el binario AMD directamente. No abre ELF, shaders de juegos ni
-binarios completos. No traduce saltos generales ni recupera enlaces de recursos de un binario.
-Solo admite los perfiles sintéticos descritos abajo.
+No ejecuta el binario AMD directamente. Admite fragmentos crudos y un perfil
+acotado de objetos AMDHSA `.hsaco` enlazados. No admite shaders de juegos,
+saltos generales ni reasignación arbitraria de recursos.
 
 El caso original, `readlane40`, recibe en `v0` un dato distinto por hilo. `v_readlane_b32` copia el
 dato del hilo 40 a un registro escalar y `v_add_nc_u32_e32` se lo suma al valor
@@ -66,6 +66,36 @@ Se verifican los 193 resultados (incluidos los ceros de los pares ausentes) y
 los 63 centinelas, que deben conservarse. Cualquier diferencia hace fallar la
 prueba.
 La compilación normal no necesita Python ni incluye los shaders experimentales.
+
+## Entrada desde un objeto enlazado .hsaco
+
+`global_lds_hsaco.hsaco` es un ELF64 AMDHSA V5 ensamblado y enlazado con
+LLVM 19, no una sección `.text` renombrada. El traductor encuentra el kernel
+por nombre, coteja el descriptor con el punto de entrada y valida los metadatos:
+wave64, grupo 128×1×1, LDS y tres argumentos. Sigue las instrucciones
+`s_load_dword[x2]` desde el puntero de argumentos y usa el tipo, acceso y offset
+de cada argumento para enlazar los buffers y el contador. También valida el
+prólogo que convierte el ID de grupo y el ID local en el índice global.
+
+```bat
+python -m pip install -r tools/rdna2/requirements-hsaco.txt
+build.bat --rdna2-probe --hsaco
+build\bin\wave64_prefix_test.exe --rdna2-hsaco
+```
+
+Para regenerar el objeto y generar HLSL sin extraer `.text` manualmente:
+
+```sh
+llvm-mc -triple amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize64 -filetype=obj tools/rdna2/global_lds_hsaco.s -o hsaco.o
+ld.lld -shared hsaco.o -o probe.hsaco
+python tools/rdna2/translate.py --kernel global_lds_hsaco probe.hsaco probe.hlsl
+python tools/rdna2/test_hsaco.py
+```
+
+Se rechazan objetos con relocaciones, símbolos ausentes, otras arquitecturas
+o una ABI incompatible. Este perfil requiere símbolos dinámicos con tamaño
+y los metadatos de acceso a recursos; no admite cualquier kernel de ROCm.
+La CI ejecuta los tamaños 256 y 193 en WARP también por esta ruta.
 
 ## Reproducir el binario o probar solo el decodificador
 

@@ -1430,7 +1430,7 @@ void PrintUsage() {
 }
 
 // Este prototipo solo se ejecuta en WARP. No cae al adaptador físico si falla.
-int RunRdna2Probe() {
+int RunRdna2Probe(bool fromHsaco = false) {
     Gpu g;
     ComPtr<IDXGIFactory4> factory;
     Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2 (WARP)");
@@ -1489,8 +1489,9 @@ int RunRdna2Probe() {
         return input[thread < kLogicalWave ? i + kLogicalWave : i - kLogicalWave];
     });
     CreateRootSignature(g, true);
-    const auto globalPso = CreatePso(g, ReadBinary(shaders / "rdna2_global_lds_wave64.cso"),
-                                     "global_lds_wave64");
+    const char* globalName = fromHsaco ? "global_lds_hsaco" : "global_lds_wave64";
+    const std::string globalFile = std::string("rdna2_") + globalName + ".cso";
+    const auto globalPso = CreatePso(g, ReadBinary(shaders / globalFile), globalName);
     bool global = true;
     for (const UINT count : {256u, 193u}) {
         const UINT dispatchGroups = (count + ldsGroupSize - 1) / ldsGroupSize;
@@ -1502,16 +1503,16 @@ int RunRdna2Probe() {
             const UINT peer = lane < kLogicalWave ? i + kLogicalWave : i - kLogicalWave;
             const uint32_t expected = i >= count ? kProbeGuard : (peer < count ? input[peer] : 0u);
             if (result[i] != expected && ((i < count && valid == i) || (i >= count && guard == i - count))) {
-                std::fprintf(stderr, "global_lds_wave64 (%u): elemento %u, esperado %u, obtenido %u.\n",
-                             count, i, expected, result[i]);
+                std::fprintf(stderr, "%s (%u): elemento %u, esperado %u, obtenido %u.\n",
+                             globalName, count, i, expected, result[i]);
             }
             if (i < count) valid += result[i] == expected;
             else guard += result[i] == expected;
         }
         const bool ok = valid == count && guard == padded - count;
-        std::printf("RDNA 2 gfx1030 -> DXIL en WARP (global_lds_wave64): "
+        std::printf("RDNA 2 gfx1030 -> DXIL en WARP (%s): "
                     "%u/%u valores, %u/%u guardias intactas (%s)\n",
-                    valid, count, guard, padded - count, ok ? "PASS" : "FAIL");
+                    globalName, valid, count, guard, padded - count, ok ? "PASS" : "FAIL");
         global &= ok;
     }
     return straight && split && lds && global ? kExitPass : kExitLogicalFail;
@@ -1522,6 +1523,8 @@ int RunRdna2Probe() {
 int Run(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--rdna2-probe") == 0)
         return RunRdna2Probe();
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-hsaco") == 0)
+        return RunRdna2Probe(true);
     int adapterIndex = -1;
     bool debug = false;
     bool bench = false;

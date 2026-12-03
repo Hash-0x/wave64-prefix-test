@@ -10,11 +10,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Install .hsaco parser dependencies
+        run: python -m pip install -r tools/rdna2/requirements-hsaco.txt
       - name: Build
         shell: cmd
-        run: build.bat --rdna2-probe
+        run: build.bat --rdna2-probe --hsaco
       - name: Translate synthetic RDNA 2 and verify on WARP
         run: build/bin/wave64_prefix_test.exe --rdna2-probe
+      - name: Translate linked AMDHSA code object and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-hsaco
       - uses: actions/upload-artifact@v7
         with:
           name: wave64-prefix-test

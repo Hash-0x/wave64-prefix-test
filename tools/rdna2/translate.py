@@ -5,6 +5,8 @@ from pathlib import Path
 import struct
 import sys
 
+from hsaco import MAX_HSACO_BYTES, read_kernel
+
 WAVE_SIZE = 64
 MAX_WORDS = 32
 
@@ -27,7 +29,7 @@ def shader_source(shared, code, group_size):
     ])
 
 
-def translate_lds(words, global_buffers=False):
+def translate_lds(words, global_buffers=False, bindings=(0, 2)):
     """Lower one ordered LDS exchange in a fully active 128-thread workgroup."""
     group_size = 2 * WAVE_SIZE
     pc = 0
@@ -69,7 +71,7 @@ def translate_lds(words, global_buffers=False):
         code.append("    bool in_range = v5 < element_count;")
         take("save EXEC and apply the bounds mask before the load", 0xFFFFFFFF, 0xBE862404)
         take("global_load_dword with scalar base and zero offset", 0xFFFFFFFF, 0xDC308000)
-        take("global_load_dword v0, v6, s[0:1] (input t0)", 0xFFFFFFFF, 0x00000006)
+        take("global_load_dword operands (input t0)", 0xFFFFFFFF, (bindings[0] << 16) | 6)
         take("s_waitcnt vmcnt(0) after the global load", 0xFFFFFFFF, 0xBF8C3F70)
         take("restore full EXEC before LDS or its barrier", 0xFFFFFFFF, 0xBEFE0406)
         code.append("    [branch] if (in_range) { v0 = global_input.Load(v6); }")
@@ -97,7 +99,7 @@ def translate_lds(words, global_buffers=False):
     if global_buffers:
         take("save EXEC and apply the same bounds mask before the store", 0xFFFFFFFF, 0xBE862404)
         take("global_store_dword with scalar base and zero offset", 0xFFFFFFFF, 0xDC708000)
-        take("global_store_dword v6, v1, s[2:3] (output u0)", 0xFFFFFFFF, 0x00020106)
+        take("global_store_dword operands (output u0)", 0xFFFFFFFF, (bindings[1] << 16) | 0x106)
         take("s_waitcnt_vscnt null, 0 after the store", 0xFFFFFFFF, 0xBBFD0000)
         take("restore full EXEC after the store", 0xFFFFFFFF, 0xBEFE0406)
         code.append("    [branch] if (in_range) { global_output.Store(v6, v1); }")
@@ -241,19 +243,51 @@ def translate(blob, group_size=WAVE_SIZE, *, global_buffers=False):
     return shader_source(shared, code, group_size)
 
 
+def translate_hsaco(blob, name):
+    code, offsets = read_kernel(blob, name)
+    if len(code) % 4 or not 10 * 4 < len(code) <= (10 + MAX_WORDS) * 4:
+        raise ValueError("unexpected kernel instruction length")
+    words = struct.unpack(f"<{len(code) // 4}I", code)
+    registers = {}
+    seen = set()
+    for pc in (0, 2, 4):
+        op, operand = words[pc:pc + 2]
+        reg = (op >> 6) & 0x7F
+        offset = operand & 0x1FFFFF
+        role = offsets.get(offset)
+        expected = 0xF4000000 if role == "count" else 0xF4040000
+        if (role is None or role in registers or op != (expected | (reg << 6))
+                or operand != (0xFA000000 | offset)
+                or reg not in ((8,) if role == "count" else (12, 14)) or reg in seen):
+            raise ValueError(f"byte 0x{pc * 4:02x}: invalid kernarg load or binding")
+        registers[role] = reg
+        seen.add(reg)
+    # Validate that the compiled prologue computes the same indices as
+    # SV_GroupIndex and SV_DispatchThreadID, using the descriptor-checked ABI.
+    if words[6:10] != (0xBF8CC07F, 0x7E040300, 0x8F098702, 0x4A0A0409):
+        raise ValueError("expected kernarg wait and 128-thread global-index prologue")
+    return translate_lds(words[10:], True, (registers["read_only"], registers["write_only"]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path, help="raw gfx1030 .text bytes (not ELF or DXIL)")
+    parser.add_argument("input", type=Path, help="raw gfx1030 .text or linked .hsaco (with --kernel)")
     parser.add_argument("output", type=Path, help="destination .hlsl")
-    parser.add_argument("--group-size", type=int, choices=(64, 128), default=64,
+    parser.add_argument("--group-size", type=int, choices=(64, 128),
                         help="workgroup ABI: 64 for wave instructions, 128 for the LDS exchange")
     parser.add_argument("--global-buffers", action="store_true",
                         help="use the fixed t0/u0/b0 global-buffer ABI (requires --group-size 128)")
+    parser.add_argument("--kernel", help="select a named kernel from a linked AMDHSA .hsaco")
     args = parser.parse_args()
     try:
         with args.input.open("rb") as source:
-            code = translate(source.read(4 * MAX_WORDS + 1), args.group_size,
-                             global_buffers=args.global_buffers)
+            if args.kernel is not None:
+                if args.global_buffers or args.group_size is not None:
+                    raise ValueError("--kernel gets its interface from ELF; omit raw input flags")
+                code = translate_hsaco(source.read(MAX_HSACO_BYTES + 1), args.kernel)
+            else:
+                code = translate(source.read(4 * MAX_WORDS + 1), args.group_size or WAVE_SIZE,
+                                 global_buffers=args.global_buffers)
         if args.input.resolve() == args.output.resolve():
             raise ValueError("input and output must be different files")
         args.output.write_text(code, encoding="utf-8")
