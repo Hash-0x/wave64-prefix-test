@@ -263,8 +263,8 @@ void CreateCommandObjects(Gpu& g) {
 
 // Raíz: t0 = SRV raíz (StructuredBuffer<uint>), u0 = UAV raíz (RWStructuredBuffer<uint4>).
 // Los descriptores raíz evitan necesitar descriptor heaps en un test tan pequeño.
-void CreateRootSignature(Gpu& g) {
-    D3D12_ROOT_PARAMETER params[2] = {};
+void CreateRootSignature(Gpu& g, bool probeConstants = false) {
+    D3D12_ROOT_PARAMETER params[3] = {};
     params[0].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_SRV;
     params[0].Descriptor.ShaderRegister = 0;
     params[0].Descriptor.RegisterSpace  = 0;
@@ -274,8 +274,14 @@ void CreateRootSignature(Gpu& g) {
     params[1].Descriptor.RegisterSpace  = 0;
     params[1].ShaderVisibility          = D3D12_SHADER_VISIBILITY_ALL;
 
+    if (probeConstants) {
+        params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[2].Constants.ShaderRegister = 0;
+        params[2].Constants.Num32BitValues = 1;
+        params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
     D3D12_ROOT_SIGNATURE_DESC desc{};
-    desc.NumParameters = 2;
+    desc.NumParameters = probeConstants ? 3u : 2u;
     desc.pParameters   = params;
     desc.Flags         = D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
@@ -360,25 +366,49 @@ ComPtr<ID3D12PipelineState> CreatePso(Gpu& g, const std::vector<uint8_t>& cso, c
     return pso;
 }
 
-// Ejecuta un shader sobre kNumGroups grupos de 64 hilos y devuelve la salida.
-// Cada pasada usa un búfer de salida nuevo (los recursos comprometidos se
-// crean a cero), de modo que un hilo que no escriba se detecta en la CPU.
-std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNumGroups) {
-    const UINT64 bytes = sizeof(Record) * kNumElems;
+// La prueba global inicializa toda la salida para detectar también escrituras omitidas.
+constexpr uint32_t kProbeGuard = 0xA57B09D1u;
+
+template <class T>
+std::vector<T> RunBufferPass(Gpu& g, ID3D12PipelineState* pso, UINT groups, size_t count,
+                             const UINT* logicalCount = nullptr) {
+    const UINT64 bytes = sizeof(T) * count;
     // Los búferes se crean en COMMON y se promocionan implícitamente a
     // UNORDERED_ACCESS en el primer uso.
     auto output   = CreateBuffer(g.device.Get(), bytes, D3D12_HEAP_TYPE_DEFAULT,
                                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                                 D3D12_RESOURCE_STATE_COMMON);
+                                 logicalCount ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON);
     auto readback = CreateBuffer(g.device.Get(), bytes, D3D12_HEAP_TYPE_READBACK,
                                  D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
 
     Check(g.allocator->Reset(), "ID3D12CommandAllocator::Reset");
     Check(g.list->Reset(g.allocator.Get(), pso), "ID3D12GraphicsCommandList::Reset");
 
+    ComPtr<ID3D12Resource> init;
+    if (logicalCount) {
+        init = CreateBuffer(g.device.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD,
+                            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* mapped = nullptr;
+        const D3D12_RANGE noRead{0, 0};
+        Check(init->Map(0, &noRead, &mapped), "Map (guardia)");
+        const std::vector<uint32_t> guard(static_cast<size_t>(bytes / sizeof(uint32_t)), kProbeGuard);
+        std::memcpy(mapped, guard.data(), guard.size() * sizeof(uint32_t));
+        init->Unmap(0, nullptr);
+        g.list->CopyResource(output.Get(), init.Get());
+
+        D3D12_RESOURCE_BARRIER before{};
+        before.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        before.Transition.pResource = output.Get();
+        before.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        before.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        before.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        g.list->ResourceBarrier(1, &before);
+    }
+
     g.list->SetComputeRootSignature(g.rootSignature.Get());
     g.list->SetComputeRootShaderResourceView(0, g.input->GetGPUVirtualAddress());
     g.list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
+    if (logicalCount) g.list->SetComputeRoot32BitConstant(2, *logicalCount, 0);
     g.list->Dispatch(groups, 1, 1);
 
     D3D12_RESOURCE_BARRIER b{};
@@ -395,7 +425,7 @@ std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNum
     g.queue->ExecuteCommandLists(1, lists);
     WaitForGpu(g);
 
-    std::vector<Record> result(kNumElems);
+    std::vector<T> result(count);
     void* p = nullptr;
     const D3D12_RANGE readRange{0, static_cast<SIZE_T>(bytes)};
     Check(readback->Map(0, &readRange, &p), "Map (readback)");
@@ -403,6 +433,10 @@ std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNum
     const D3D12_RANGE noWrite{0, 0};
     readback->Unmap(0, &noWrite);
     return result;
+}
+
+std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNumGroups) {
+    return RunBufferPass<Record>(g, pso, groups, kNumElems);
 }
 
 // --------------------------------------------------------------- tiempos
@@ -1454,7 +1488,33 @@ int RunRdna2Probe() {
         const uint32_t thread = i % ldsGroupSize;
         return input[thread < kLogicalWave ? i + kLogicalWave : i - kLogicalWave];
     });
-    return straight && split && lds ? kExitPass : kExitLogicalFail;
+    CreateRootSignature(g, true);
+    const auto globalPso = CreatePso(g, ReadBinary(shaders / "rdna2_global_lds_wave64.cso"),
+                                     "global_lds_wave64");
+    bool global = true;
+    for (const UINT count : {256u, 193u}) {
+        const UINT dispatchGroups = (count + ldsGroupSize - 1) / ldsGroupSize;
+        const UINT padded = dispatchGroups * ldsGroupSize;
+        const auto result = RunBufferPass<uint32_t>(g, globalPso.Get(), dispatchGroups, padded, &count);
+        UINT valid = 0, guard = 0;
+        for (UINT i = 0; i < padded; ++i) {
+            const UINT lane = i % ldsGroupSize;
+            const UINT peer = lane < kLogicalWave ? i + kLogicalWave : i - kLogicalWave;
+            const uint32_t expected = i >= count ? kProbeGuard : (peer < count ? input[peer] : 0u);
+            if (result[i] != expected && ((i < count && valid == i) || (i >= count && guard == i - count))) {
+                std::fprintf(stderr, "global_lds_wave64 (%u): elemento %u, esperado %u, obtenido %u.\n",
+                             count, i, expected, result[i]);
+            }
+            if (i < count) valid += result[i] == expected;
+            else guard += result[i] == expected;
+        }
+        const bool ok = valid == count && guard == padded - count;
+        std::printf("RDNA 2 gfx1030 -> DXIL en WARP (global_lds_wave64): "
+                    "%u/%u valores, %u/%u guardias intactas (%s)\n",
+                    valid, count, guard, padded - count, ok ? "PASS" : "FAIL");
+        global &= ok;
+    }
+    return straight && split && lds && global ? kExitPass : kExitLogicalFail;
 }
 
 // ------------------------------------------------------------------- main

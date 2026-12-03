@@ -27,12 +27,13 @@ def shader_source(shared, code, group_size):
     ])
 
 
-def translate_lds(words):
+def translate_lds(words, global_buffers=False):
     """Lower one ordered LDS exchange in a fully active 128-thread workgroup."""
     group_size = 2 * WAVE_SIZE
     pc = 0
     code = []
-    initialized = {0, 2}
+    initialized = {0, 2} if not global_buffers else {2, 5}
+    reserved = {0, 1, 2, 5, 6} if global_buffers else {0, 1, 2}
 
     def take(name, mask=0, expected=0):
         nonlocal pc
@@ -53,10 +54,25 @@ def translate_lds(words):
 
     def address(source):
         dst, src, shift = vop2("v_lshlrev_b32_e32 for an LDS byte address", 0x34000000)
-        if dst in (0, 1, 2) or src != source or shift != 130:
+        if dst in reserved or src != source or shift != 130:
             raise ValueError("LDS address must be the tracked in-bounds index shifted left by 2")
         assign(dst, f"v{src} << 2u")
         return dst
+
+    if global_buffers:
+        take("v6 = global thread ID v5 shifted left by 2", 0xFFFFFFFF, 0x340C0A82)
+        assign(6, "v5 << 2u")
+        take("v0 = 0 for inactive input lanes", 0xFFFFFFFF, 0x7E000280)
+        assign(0, "0u")
+        take("v_cmp_lt_u32_e64 into s[4:5]", 0xFFFFFFFF, 0xD4C10004)
+        take("compare global index v5 against logical count s8", 0xFFFFFFFF, 0x00001105)
+        code.append("    bool in_range = v5 < element_count;")
+        take("save EXEC and apply the bounds mask before the load", 0xFFFFFFFF, 0xBE862404)
+        take("global_load_dword with scalar base and zero offset", 0xFFFFFFFF, 0xDC308000)
+        take("global_load_dword v0, v6, s[0:1] (input t0)", 0xFFFFFFFF, 0x00000006)
+        take("s_waitcnt vmcnt(0) after the global load", 0xFFFFFFFF, 0xBF8C3F70)
+        take("restore full EXEC before LDS or its barrier", 0xFFFFFFFF, 0xBEFE0406)
+        code.append("    [branch] if (in_range) { v0 = global_input.Load(v6); }")
 
     write_addr = address(2)
     take("ds_write_b32 with zero offset in LDS", 0xFFFFFFFF, 0xD8340000)
@@ -69,7 +85,7 @@ def translate_lds(words):
     code.append("    GroupMemoryBarrierWithGroupSync();")
 
     dst, src, immediate = vop2("v_xor_b32_e32 for the LDS read index", 0x3A000000)
-    if src != 2 or dst in (0, 1, 2) or not 128 <= immediate <= 192:
+    if src != 2 or dst in reserved or not 128 <= immediate <= 192:
         raise ValueError("LDS read index must XOR v2 with an inline mask 0–64")
     assign(dst, f"v{src} ^ {immediate - 128}u")
     # XOR with a mask below 128 preserves the proven index range [0, 127].
@@ -78,18 +94,42 @@ def translate_lds(words):
     take("ds_read_b32 operands: tracked address into v1", 0xFFFFFFFF, 0x01000000 | read_addr)
     take("s_waitcnt lgkmcnt(0) after the LDS read", 0xFFFFFFFF, 0xBF8CC07F)
     assign(1, f"lds_data[v{read_addr} >> 2u]")
+    if global_buffers:
+        take("save EXEC and apply the same bounds mask before the store", 0xFFFFFFFF, 0xBE862404)
+        take("global_store_dword with scalar base and zero offset", 0xFFFFFFFF, 0xDC708000)
+        take("global_store_dword v6, v1, s[2:3] (output u0)", 0xFFFFFFFF, 0x00020106)
+        take("s_waitcnt_vscnt null, 0 after the store", 0xFFFFFFFF, 0xBBFD0000)
+        take("restore full EXEC after the store", 0xFFFFFFFF, 0xBEFE0406)
+        code.append("    [branch] if (in_range) { global_output.Store(v6, v1); }")
     take("s_endpgm", 0xFFFFFFFF, 0xBF810000)
     if pc != len(words):
         raise ValueError("trailing words after s_endpgm")
+    if global_buffers:
+        return "\n".join([
+            "// Generated from a synthetic gfx1030 fragment with a fixed global-buffer ABI.",
+            "ByteAddressBuffer global_input : register(t0);",
+            "RWByteAddressBuffer global_output : register(u0);",
+            "cbuffer ProbeParameters : register(b0) { uint element_count; };",
+            f"groupshared uint lds_data[{group_size}];",
+            f"[numthreads({group_size}, 1, 1)]",
+            "void main(uint3 dispatch_id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {",
+            "    uint v2 = lane;",
+            "    uint v5 = dispatch_id.x;",
+            *code,
+            "}",
+            "",
+        ])
     return shader_source([f"groupshared uint lds_data[{group_size}];"], code, group_size)
 
 
-def translate(blob, group_size=WAVE_SIZE):
+def translate(blob, group_size=WAVE_SIZE, *, global_buffers=False):
     if not blob or len(blob) % 4 or len(blob) > 4 * MAX_WORDS:
         raise ValueError(f"expected 1–{MAX_WORDS} little-endian 32-bit words")
     words = struct.unpack(f"<{len(blob) // 4}I", blob)
     if group_size == 2 * WAVE_SIZE:
-        return translate_lds(words)
+        return translate_lds(words, global_buffers)
+    if global_buffers:
+        raise ValueError("the global-buffer ABI requires a 128-thread workgroup")
     if group_size != WAVE_SIZE:
         raise ValueError("only 64-thread wave or 128-thread LDS profiles are supported")
     vectors, scalars = {0, 2}, set()  # v0 = input; v2 = logical lane ID
@@ -207,10 +247,13 @@ def main():
     parser.add_argument("output", type=Path, help="destination .hlsl")
     parser.add_argument("--group-size", type=int, choices=(64, 128), default=64,
                         help="workgroup ABI: 64 for wave instructions, 128 for the LDS exchange")
+    parser.add_argument("--global-buffers", action="store_true",
+                        help="use the fixed t0/u0/b0 global-buffer ABI (requires --group-size 128)")
     args = parser.parse_args()
     try:
         with args.input.open("rb") as source:
-            code = translate(source.read(4 * MAX_WORDS + 1), args.group_size)
+            code = translate(source.read(4 * MAX_WORDS + 1), args.group_size,
+                             global_buffers=args.global_buffers)
         if args.input.resolve() == args.output.resolve():
             raise ValueError("input and output must be different files")
         args.output.write_text(code, encoding="utf-8")
