@@ -1392,7 +1392,6 @@ size_t PrintDebugMessages(ID3D12Device* device) {
 #include "cache.h"
 
 void PrintUsage() {
-    std::printf("Prueba experimental solo en WARP: wave64_prefix_test.exe --rdna2-probe\n");
     std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output] [--cache DIR]\n");
 }
 
