@@ -174,13 +174,23 @@ En cada cambio, GitHub Actions lo compila y pasa las 32 pruebas y `--bc`, `--fil
 **Pruébalo en tu gráfica:** [manda los resultados](https://github.com/Hash-0x/wave64-prefix-test/issues/new?template=gpu-results.yml). El formulario, en inglés, trae los comandos y de dónde
 descargarlo ya compilado, sin Visual Studio. Las AMD con ondas de 64 lanes son las que más ayudan.
 
+Para compartir un resumen de las pruebas de ondas, ejecuta
+`wave64_prefix_test.exe --report wave-report.json`. Sobrescribe el archivo si existe
+y no se combina con los modos separados de texturas, streaming o renderizado.
+Registra el adaptador y el driver (si está disponible) y separa el veredicto emulado
+del resultado nativo (`pass`, `fail`, `skipped` o `error`).
+`hardware_reference_match: true` significa que la suma prefija de la wave64 física
+coincidió con la referencia lógica en CPU, no que el resto de las pruebas se hiciera
+con wave64 nativa. Un adaptador por software como WARP no cuenta como validación en
+hardware. El resultado nativo sigue siendo diagnóstico: no cambia el código de salida.
+
 <details>
 <summary><b>Opciones y códigos de salida</b></summary>
 
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
                        [--frame] [--lod] [--raster]
-                       [--output] [--cache DIR]
+                       [--output] [--cache DIR] [--report ARCHIVO]
   --adapter N   índice del adaptador en la lista impresa (por defecto, el primero de hardware)
   --shaders DIR carpeta con los .cso (por defecto, bin\shaders junto al .exe)
   --debug       activa la capa de depuración de D3D12 y muestra sus mensajes (requiere "Graphics Tools" de Windows)

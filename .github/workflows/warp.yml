@@ -22,10 +22,38 @@ jobs:
           if-no-files-found: error
       - name: 32 wave tests
         run: |
-          build/bin/wave64_prefix_test.exe --adapter 1 | Tee-Object -Variable out
+          $reportPath = Join-Path $env:RUNNER_TEMP 'wave-report.json'
+          build/bin/wave64_prefix_test.exe --adapter 1 --report $reportPath | Tee-Object -Variable out
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $pass = ($out | Select-String ': PASS').Count
+          $pass = ($out | Where-Object { $_ -notlike 'Comparaci*n nativa *' } | Select-String ': PASS').Count
           if ($pass -ne 32) { throw "$pass of 32 tests are PASS" }
+
+          $report = Get-Content -Raw -Encoding UTF8 $reportPath | ConvertFrom-Json
+          if ($report.schema_version -ne 1 -or $report.exit_code -ne 0 -or
+              $report.adapter.software -ne $true -or -not $report.adapter.name -or
+              $report.emulated.status -cne 'pass' -or $report.emulated.mismatches -ne 0) {
+            throw 'Unexpected adapter or emulated result in wave-report.json'
+          }
+
+          $native = $report.native_wave64
+          if ('hardware_reference_match' -cnotin $native.PSObject.Properties.Name -or
+              $null -ne $native.hardware_reference_match) {
+            throw 'WARP must not count as a hardware reference'
+          }
+          $line = ($out | Where-Object { $_ -like 'Comparaci*n nativa *' }) -join ''
+          switch -CaseSensitive ($native.status) {
+            'pass' { if ($line -cnotmatch ': PASS$' -or $null -eq $native.matches_logical_reference) { throw 'Incorrect native pass' } }
+            'fail' { if ($line -cnotmatch ': FAIL$' -or $null -eq $native.matches_logical_reference) { throw 'Incorrect native fail' } }
+            'skipped' { if ($line -cnotmatch ': OMITIDA ' -or $line -cmatch ': OMITIDA \(error al ejecutarla:' -or -not $native.reason -or $null -ne $native.matches_logical_reference) { throw 'Incorrect native skip' } }
+            'error' { if ($line -cnotmatch ': OMITIDA \(error al ejecutarla:' -or -not $native.reason -or $null -ne $native.matches_logical_reference) { throw 'Incorrect native error' } }
+            default { throw "Unknown native status: $($native.status)" }
+          }
+      - name: Upload wave report
+        uses: actions/upload-artifact@v7
+        with:
+          name: warp-wave-report
+          path: ${{ runner.temp }}/wave-report.json
+          if-no-files-found: error
       - name: --bc
         if: ${{ !cancelled() }}
         run: build/bin/wave64_prefix_test.exe --adapter 1 --bc

@@ -11,10 +11,12 @@ body:
         2. In that folder, type `cmd` in the address bar of the File Explorer and run these three commands. They take about five minutes and their output is in Spanish:
 
         ```
-        .\wave64_prefix_test.exe --shaders shaders > results.txt
+        .\wave64_prefix_test.exe --shaders shaders --report wave-report.json > results.txt
         .\wave64_prefix_test.exe --shaders shaders --bc --filter --lod --raster --output >> results.txt
         .\wave64_prefix_test.exe --shaders shaders --cache . >> results.txt
         ```
+
+        Paste the contents of `wave-report.json` in the output field as well if your build produced it. It separates the emulated and native results.
 
         A FAIL is a result too. If you have several cards, add `--adapter N` with the number printed at the beginning. If the driver resets or the screen freezes, do not repeat it and say so below.
   - type: input
