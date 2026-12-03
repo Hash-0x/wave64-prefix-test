@@ -129,6 +129,29 @@ build.bat --rdna2-probe --hsaco
 build\bin\wave64_prefix_test.exe --rdna2-opencl
 ```
 
+## Bucle uniforme compilado desde OpenCL
+
+`uniform_loop.hsaco` se compila con Clang 19.1.7 desde `uniform_loop.cl`.
+Añade un segundo argumento escalar (`rounds`) y aplica
+`(valor ^ 21) + 7` a cada elemento entre cero y dieciséis veces. El número
+de vueltas es uniforme y se limita en el propio kernel. El traductor valida
+el salto de cero vueltas, la espera de la carga, la actualización del
+acumulador y el salto hacia atrás que comprueba el contador. Emite un
+`for` en HLSL sin desenrollarlo y rechaza saltos que salgan de esa forma,
+contadores no acotados, bucles anidados y operaciones de memoria en el cuerpo.
+
+```sh
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx1030 -mwavefrontsize64 -mcode-object-version=5 -nogpulib -x cl -O2 -c tools/rdna2/uniform_loop.cl -o uniform_loop.o
+ld.lld -shared uniform_loop.o -o uniform_loop.hsaco
+python tools/rdna2/translate.py --kernel uniform_loop uniform_loop.hsaco uniform_loop.hlsl
+python tools/rdna2/test_uniform_loop.py
+```
+
+En Windows, `build.bat --rdna2-probe --hsaco` incluye el shader. Al ejecutar
+`build\bin\wave64_prefix_test.exe --rdna2-loop`, WARP verifica 193 salidas
+y 63 centinelas por pasada para 0, 1, 4 y 16 vueltas. También se solicita 31
+para comprobar que se limita a 16.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

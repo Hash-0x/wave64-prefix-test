@@ -277,7 +277,7 @@ void CreateRootSignature(Gpu& g, bool probeConstants = false) {
     if (probeConstants) {
         params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         params[2].Constants.ShaderRegister = 0;
-        params[2].Constants.Num32BitValues = 1;
+        params[2].Constants.Num32BitValues = 2;
         params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     }
     D3D12_ROOT_SIGNATURE_DESC desc{};
@@ -371,7 +371,7 @@ constexpr uint32_t kProbeGuard = 0xA57B09D1u;
 
 template <class T>
 std::vector<T> RunBufferPass(Gpu& g, ID3D12PipelineState* pso, UINT groups, size_t count,
-                             const UINT* logicalCount = nullptr) {
+                             const UINT* logicalCount = nullptr, UINT rounds = 0) {
     const UINT64 bytes = sizeof(T) * count;
     // Los búferes se crean en COMMON y se promocionan implícitamente a
     // UNORDERED_ACCESS en el primer uso.
@@ -408,7 +408,10 @@ std::vector<T> RunBufferPass(Gpu& g, ID3D12PipelineState* pso, UINT groups, size
     g.list->SetComputeRootSignature(g.rootSignature.Get());
     g.list->SetComputeRootShaderResourceView(0, g.input->GetGPUVirtualAddress());
     g.list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
-    if (logicalCount) g.list->SetComputeRoot32BitConstant(2, *logicalCount, 0);
+    if (logicalCount) {
+        const UINT parameters[] = {*logicalCount, rounds};
+        g.list->SetComputeRoot32BitConstants(2, 2, parameters, 0);
+    }
     g.list->Dispatch(groups, 1, 1);
 
     D3D12_RESOURCE_BARRIER b{};
@@ -1430,7 +1433,7 @@ void PrintUsage() {
 }
 
 // Este prototipo solo se ejecuta en WARP. No cae al adaptador físico si falla.
-enum class Rdna2Probe { Raw, Hsaco, OpenCL };
+enum class Rdna2Probe { Raw, Hsaco, OpenCL, UniformLoop };
 
 int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
     Gpu g;
@@ -1491,14 +1494,15 @@ int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
         return input[thread < kLogicalWave ? i + kLogicalWave : i - kLogicalWave];
     });
     CreateRootSignature(g, true);
-    const auto verifyBuffers = [&](const char* globalName, const auto& reference) {
+    const auto verifyBuffers = [&](const char* globalName, const auto& reference, UINT rounds = 0) {
         const std::string globalFile = std::string("rdna2_") + globalName + ".cso";
         const auto globalPso = CreatePso(g, ReadBinary(shaders / globalFile), globalName);
         bool global = true;
         for (const UINT count : {256u, 193u}) {
+            if (mode == Rdna2Probe::UniformLoop && count != 193u) continue;
             const UINT dispatchGroups = (count + ldsGroupSize - 1) / ldsGroupSize;
             const UINT padded = dispatchGroups * ldsGroupSize;
-            const auto result = RunBufferPass<uint32_t>(g, globalPso.Get(), dispatchGroups, padded, &count);
+            const auto result = RunBufferPass<uint32_t>(g, globalPso.Get(), dispatchGroups, padded, &count, rounds);
             UINT valid = 0, guard = 0;
             for (UINT i = 0; i < padded; ++i) {
                 const uint32_t expected = i >= count ? kProbeGuard : reference(i, count);
@@ -1528,6 +1532,17 @@ int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
             return value < 64u ? value ^ 3u : value + 11u;
         });
         global = parity && threshold;
+    } else if (mode == Rdna2Probe::UniformLoop) {
+        global = true;
+        for (const UINT rounds : {0u, 1u, 4u, 16u, 31u}) {
+            std::printf("uniform_loop: %u vueltas solicitadas\n", rounds);
+            global &= verifyBuffers("uniform_loop", [&](UINT i, UINT) {
+                uint32_t value = input[i];
+                const UINT limit = rounds < 16u ? rounds : 16u;
+                for (UINT n = 0; n < limit; ++n) value = (value ^ 21u) + 7u;
+                return value;
+            }, rounds);
+        }
     } else {
         const char* name = mode == Rdna2Probe::Hsaco ? "global_lds_hsaco" : "global_lds_wave64";
         global = verifyBuffers(name, [&](UINT i, UINT count) {
@@ -1548,6 +1563,8 @@ int Run(int argc, char** argv) {
         return RunRdna2Probe(Rdna2Probe::Hsaco);
     if (argc == 2 && std::strcmp(argv[1], "--rdna2-opencl") == 0)
         return RunRdna2Probe(Rdna2Probe::OpenCL);
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-loop") == 0)
+        return RunRdna2Probe(Rdna2Probe::UniformLoop);
     int adapterIndex = -1;
     bool debug = false;
     bool bench = false;

@@ -11,7 +11,9 @@ def translate_pointwise(blob, arguments):
     vector = {0: ("lane",)}
     scalar_pending = {}
     vector_pending = {}
-    vcc = None
+    vcc = scc = None
+    has_rounds = "rounds" in arguments.values()
+    loop_seen = False
     masked = branch = loaded = stored = False
     body = []
     pc = 0
@@ -63,11 +65,59 @@ def translate_pointwise(blob, arguments):
             fail("truncated two-word instruction")
         return words[pc + 1]
 
+    def branch_target(at):
+        displacement = words[at] & 0xFFFF
+        return at + 1 + (displacement - 0x10000 if displacement & 0x8000 else displacement)
+
+    def decode_loop():
+        # Recognize a single natural loop with a zero-trip edge and a decrement
+        # backedge. The two paths join with the same live VGPR holding either
+        # the initial value or its final recurrence. No memory ops are inside.
+        exit_pc = branch_target(pc)
+        if exit_pc != pc + 8 or exit_pc >= len(words) - 1:
+            fail("zero-trip edge must skip the whole loop")
+        cap, wait, xad, operands, decrement, compare, back = words[pc + 1:exit_pc]
+        counter = (cap >> 16) & 127
+        if cap & 0xFF800000 != 0x83800000 or counter >= 102 or counter in (4, 5):
+            fail("expected s_min_u32 to cap the uniform round count")
+        rounds = src(cap & 255)
+        immediate = ((cap >> 8) & 255) - 128
+        if rounds != ("rounds",) or not 1 <= immediate <= 16:
+            fail("round count must be capped by an inline value from 1 to 16")
+        if counter in scalar_pending or wait != 0xBF8C3F70:
+            fail("loop must wait for the input value before updating it")
+        accumulator = xad & 255
+        first, second, third = operands & 511, (operands >> 9) & 511, (operands >> 18) & 511
+        if (xad & 0xFFFFFF00 != 0xD7450000 or operands >> 27
+                or first != 256 + accumulator or accumulator not in vector_pending):
+            fail("loop must update the loaded accumulator in place")
+        xor_value, add_value = expression(src(second)), expression(src(third))
+        # The recurrence's remaining operands must be uniform inline constants.
+        if not (128 <= second <= 192 and 128 <= third <= 192):
+            fail("loop XOR and add must use inline constants")
+        if (decrement != (0x8100C100 | (counter << 16) | counter)
+                or compare != (0xBF068000 | counter)
+                or back & 0xFFFF0000 != 0xBF840000
+                or branch_target(exit_pc - 1) != pc + 2):
+            fail("loop backedge must repeat the recurrence until the counter reaches zero")
+
+        value = expression(vector_pending[accumulator])
+        body.extend([
+            "        [loop]",
+            f"        for (uint remaining = min(round_count, {immediate}u); remaining != 0u; --remaining) {{",
+            f"            {value} = ({value} ^ {xor_value}) + {add_value};",
+            "        }",
+        ])
+        # On the zero-trip path the native load is still pending; require its
+        # tail wait before the store. The scalar counter is undefined at merge.
+        scalar.pop(counter, None)
+        return exit_pc
+
     while pc < len(words):
         w = words[pc]
         width = 1
         if w == 0xBF810000:
-            if pc != len(words) - 1 or not (masked and branch and loaded and stored):
+            if pc != len(words) - 1 or not (masked and branch and loaded and stored) or has_rounds != loop_seen:
                 fail("expected one complete, bounds-checked load and store before s_endpgm")
             if scalar_pending or vector_pending:
                 fail("unresolved register loads at s_endpgm")
@@ -75,17 +125,22 @@ def translate_pointwise(blob, arguments):
         if stored:
             fail("unexpected instruction after the output store")
 
-        if (w & 0xFFFF0000) == 0xF4000000 or (w & 0xFFFF0000) == 0xF4080000:
+        if (w & 0xFFFF0000) in (0xF4000000, 0xF4040000, 0xF4080000):
             dst = (w >> 6) & 127
             ext = extension()
             offset = ext & 0x1FFFFF
-            if ((w & 0xFFFF003F) not in (0xF4000002, 0xF4080002)
+            if ((w & 0xFFFF003F) not in (0xF4000002, 0xF4040002, 0xF4080002)
                     or ext != (0xFA000000 | offset) or dst > 98):
                 fail("unsupported kernarg load operands")
             if w >> 16 == 0xF400:
                 if arguments.get(offset) != "count":
                     fail("scalar load does not point to the element count")
                 vals = [("count",)]
+            elif w >> 16 == 0xF404:
+                roles = [arguments.get(offset), arguments.get(offset + 4)]
+                if not has_rounds or roles != ["count", "rounds"] or dst % 2:
+                    fail("paired scalar load must fetch count and rounds")
+                vals = [(role,) for role in roles]
             else:
                 roles = [arguments.get(offset), arguments.get(offset + 8)]
                 if not branch or set(roles) != {"read_only", "write_only"}:
@@ -115,6 +170,32 @@ def translate_pointwise(blob, arguments):
                 vcc = ("in_range",)
             else:
                 vcc = emit(f"{expression(a)} {op} {expression(b)}", "bool")
+        elif w & 0xFF80FFFF == 0xBE80047E:  # s_mov_b64 saves full EXEC
+            dst = (w >> 16) & 127
+            if (masked or dst % 2 or dst > 100
+                    or any(reg in scalar_pending or reg in (4, 5) for reg in (dst, dst + 1))):
+                fail("unsupported EXEC save")
+            scalar.pop(dst, None)
+            scalar.pop(dst + 1, None)
+        elif w == 0xD4D4007E:  # v_cmpx_gt_u32_e64 narrows EXEC directly
+            ext = extension()
+            if (masked or ext >> 18 or (src(ext & 511), src((ext >> 9) & 511))
+                    != (("count",), ("index",))):
+                fail("EXEC compare must be exactly the proven bounds check")
+            masked = True
+            width = 2
+        elif w & 0xFFFF0000 == 0xBF060000:  # s_cmp_eq_u32
+            if not (has_rounds and branch and not loop_seen
+                    and src(w & 255) == ("rounds",) and src((w >> 8) & 255) == ("uint", "0u")):
+                fail("expected the uniform zero-round comparison")
+            scc = "rounds_zero"
+        elif w & 0xFFFF0000 == 0xBF850000:  # s_cbranch_scc1
+            if not (has_rounds and branch and loaded and not loop_seen and scc == "rounds_zero"):
+                fail("loop entry requires a zero-round check and an input load")
+            pc = decode_loop()
+            loop_seen = True
+            scc = None
+            continue
         elif w & 0xFF80FFFF == 0xBE80246A:  # s_and_saveexec_b64 with VCC
             dst = (w >> 16) & 127
             if (masked or vcc != ("in_range",) or dst % 2 or dst > 100
@@ -124,7 +205,7 @@ def translate_pointwise(blob, arguments):
             scalar.pop(dst + 1, None)
             masked = True
         elif w & 0xFFFF0000 == 0xBF880000:  # s_cbranch_execz
-            target = pc + 1 + (w & 0xFFFF)
+            target = branch_target(pc)
             if not masked or branch or target != len(words) - 1 or words[target] != 0xBF810000:
                 fail("bounds-masked branch must skip directly to s_endpgm")
             branch = True
@@ -200,7 +281,8 @@ def translate_pointwise(blob, arguments):
         "// Generated from a compiled gfx1030 OpenCL kernel.",
         "ByteAddressBuffer global_input : register(t0);",
         "RWByteAddressBuffer global_output : register(u0);",
-        "cbuffer ProbeParameters : register(b0) { uint element_count; };",
+        ("cbuffer ProbeParameters : register(b0) { uint element_count; uint round_count; };"
+         if has_rounds else "cbuffer ProbeParameters : register(b0) { uint element_count; };"),
         "[numthreads(128, 1, 1)]",
         "void main(uint3 dispatch_id : SV_DispatchThreadID) {",
         "    [branch] if (dispatch_id.x < element_count) {",

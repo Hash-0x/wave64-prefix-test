@@ -14,11 +14,11 @@ def _unique_map(pairs):
     return result
 
 
-def _arguments(kernel, size):
+def _arguments(kernel, size, lds_size):
     args = kernel.get(".args")
-    if not isinstance(args, list) or len(args) != 3:
-        raise ValueError("expected exactly two buffers and a uint32 element count")
-    offsets, occupied = {}, set()
+    if not isinstance(args, list) or len(args) not in ((3,) if lds_size else (3, 4)):
+        raise ValueError("expected two buffers, a uint32 element count and optional rounds")
+    offsets, occupied, scalars = {}, set(), []
     for arg in args:
         if not isinstance(arg, dict):
             raise ValueError("malformed kernel argument")
@@ -35,8 +35,9 @@ def _arguments(kernel, size):
             raise ValueError("kernel arguments overlap")
         occupied |= region
         if count:
-            role = "count"
-        elif kind == "global_buffer" and arg.get(".address_space") == "global":
+            scalars.append(offset)
+            continue
+        if kind == "global_buffer" and arg.get(".address_space") == "global":
             role = arg.get(".actual_access")
             if role not in ("read_only", "write_only"):
                 raise ValueError("global buffer must declare read_only or write_only access")
@@ -45,6 +46,10 @@ def _arguments(kernel, size):
         if role in offsets.values():
             raise ValueError("duplicate kernel argument role")
         offsets[offset] = role
+    if len(offsets) != 2 or len(scalars) != len(args) - 2:
+        raise ValueError("expected two buffers and the expected number of uint32 scalars")
+    # The lower-offset scalar is element count; the optional second is rounds.
+    offsets.update(zip(sorted(scalars), ("count", "rounds")))
     return offsets
 
 
@@ -110,7 +115,7 @@ def read_kernel(blob, name):
         size = kernel.get(".kernarg_segment_size")
         if type(size) is not int or not 20 <= size <= 256 or size % 4:
             raise ValueError("unsupported kernarg segment size")
-        offsets = _arguments(kernel, size)
+        offsets = _arguments(kernel, size, lds_size)
 
         def get_symbol(symbol_name, symbol_type, section_name, max_size):
             candidates = symbols.get_symbol_by_name(symbol_name) or []
