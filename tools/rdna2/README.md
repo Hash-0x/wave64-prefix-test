@@ -1,15 +1,24 @@
-# RDNA 2 → DXIL: primera prueba
+# RDNA 2 → DXIL: dos pruebas
 
-Prototipo para un fragmento sintético gfx1030 wave64, con los 64 hilos activos.
+Prototipo para fragmentos sintéticos gfx1030 wave64, con los 64 hilos inicialmente activos.
 Lee **bytes de instrucciones RDNA 2 reales**, genera HLSL y lo compila con DXC.
 No ejecuta el binario AMD directamente. No abre ELF, shaders de juegos ni
-binarios completos. No traduce memoria, registros especiales, máscaras ni saltos.
+binarios completos. No traduce memoria ni saltos generales. Admite solo el patrón
+de máscaras de ejecución (EXEC) descrito abajo.
 
-El fragmento recibe en `v0` un dato distinto por hilo. `v_readlane_b32` copia el
+El caso original, `readlane40`, recibe en `v0` un dato distinto por hilo. `v_readlane_b32` copia el
 dato del hilo 40 a un registro escalar y `v_add_nc_u32_e32` se lo suma al valor
 de cada hilo; la prueba lee `v1`. El HLSL representa una wave64 con un grupo de
 64 hilos. Usa memoria compartida y una barrera incondicional para leer el hilo
 40, sin depender de que el adaptador tenga waves físicas de 64 hilos.
+
+El segundo caso, `split_wave64`, recibe además el índice de lane en `v2`.
+Lee las lanes 40 y 8 antes de divergir. La comparación y las instrucciones
+escalares del binario guardan EXEC, activan las lanes 0–31, activan la mitad
+complementaria y restauran EXEC. El traductor convierte ese patrón en un
+`if/else`: las lanes 0–31 suman el valor de la 40; las 32–63, el de la 8.
+Ninguna barrera va dentro de la rama. Se rechazan patrones no reconocidos,
+máscaras anidadas y lecturas entre lanes con EXEC parcial.
 
 ## Prueba en Windows sin GPU
 
@@ -22,13 +31,14 @@ build\bin\wave64_prefix_test.exe --rdna2-probe
 ```
 
 El ejecutable selecciona directamente WARP (CPU) y falla si no está disponible.
-No hay ruta de respaldo a hardware. Compara 256 salidas contra una referencia CPU
+No hay ruta de respaldo a hardware. Compara 256 salidas de cada caso contra una referencia CPU
 independiente del decodificador y devuelve un código distinto de cero si difieren.
 La compilación normal no necesita Python ni incluye el shader experimental.
 
 ## Reproducir el binario o probar solo el decodificador
 
-`readlane40.bin` se ensambló con LLVM 19 y contiene solo la sección `.text`.
+Ambos archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.
+Para reproducir el segundo, sustituye `readlane40.s` por `split_wave64.s`.
 Con LLVM en el PATH, desde la raíz:
 
 ```sh

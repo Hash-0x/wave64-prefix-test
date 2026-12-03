@@ -53,5 +53,49 @@ class TranslateTests(unittest.TestCase):
                 translate(blob)
 
 
+class SplitWaveTests(unittest.TestCase):
+    def setUp(self):
+        blob = Path(__file__).with_name("split_wave64.bin").read_bytes()
+        self.words = list(struct.unpack(f"<{len(blob) // 4}I", blob))
+
+    def shader(self):
+        return translate(struct.pack(f"<{len(self.words)}I", *self.words))
+
+    def test_decodes_two_complementary_exec_masks(self):
+        hlsl = self.shader()
+        self.assertIn("lanes_0[40]", hlsl)
+        self.assertIn("lanes_2[8]", hlsl)
+        self.assertIn("bool lane_in_first_mask = v2 < 32u;", hlsl)
+        prefix, branch = hlsl.split("    if (lane_in_first_mask)")
+        self.assertEqual(prefix.count("GroupMemoryBarrierWithGroupSync();"), 2)
+        self.assertNotIn("GroupMemoryBarrierWithGroupSync();", branch)
+        self.assertIn("v1 = s0 + v0;", branch.split("else")[0])
+        self.assertIn("v1 = s1 + v0;", branch.split("else")[1])
+
+    def test_threshold_is_not_hardcoded(self):
+        self.words[5] = (self.words[5] & ~(0x1FF << 9)) | ((128 + 17) << 9)
+        self.assertIn("v2 < 17u;", self.shader())
+
+    def test_rejects_mismatched_mask(self):
+        self.words[8] ^= 0x100
+        with self.assertRaisesRegex(ValueError, "under these EXEC masks"):
+            self.shader()
+
+    def test_rejects_early_termination_in_mask(self):
+        del self.words[-2]  # remove restore of EXEC
+        with self.assertRaisesRegex(ValueError, "early termination"):
+            self.shader()
+
+    def test_rejects_cross_lane_read_in_mask(self):
+        self.words[7:7] = self.words[0:2]
+        with self.assertRaisesRegex(ValueError, "no barriers"):
+            self.shader()
+
+    def test_rejects_branch_without_output_write(self):
+        del self.words[7]
+        with self.assertRaisesRegex(ValueError, "first EXEC mask"):
+            self.shader()
+
+
 if __name__ == "__main__":
     unittest.main()
