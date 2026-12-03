@@ -110,7 +110,7 @@ ComPtr<ID3D12RootSignature> Signature(Gpu& g) {
           "Create STK signature");
     return out;
 }
-ComPtr<ID3D12PipelineState> Pipeline(Gpu& g, ID3D12RootSignature* root, const char* fragment) {
+ComPtr<ID3D12PipelineState> Pipeline(Gpu& g, ID3D12RootSignature* root, const char* fragment, DXGI_FORMAT format = rgba) {
     const auto path = ExeDir() / "shaders";
     const auto vs = ReadBinary(path / "rdna2_stk_vs.cso"), ps = ReadBinary(path / fragment);
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
@@ -128,7 +128,7 @@ ComPtr<ID3D12PipelineState> Pipeline(Gpu& g, ID3D12RootSignature* root, const ch
         D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     p.NumRenderTargets = 1;
-    p.RTVFormats[0] = rgba;
+    p.RTVFormats[0] = format;
     p.SampleDesc.Count = 1;
     ComPtr<ID3D12PipelineState> out;
     Check(g.device->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&out)), "Create STK graphics PSO");

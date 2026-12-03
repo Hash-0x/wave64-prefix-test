@@ -1,0 +1,145 @@
+#pragma once
+
+// Two independent 12-step RGBA16F ping-pong replays on the software adapter.
+void VerifyOpenMWRipples(Gpu& g, const fs::path& output) {
+    namespace util = stk_motion;
+    constexpr UINT n = 128, pixelCount = n*n, channels = 4;
+    constexpr DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    const auto root = util::Signature(g);
+    const auto ref = util::Pipeline(g, root.Get(), "rdna2_ripples_ref_ps.cso", format);
+    const auto lift = util::Pipeline(g, root.Get(), "rdna2_ripples_ps.cso", format);
+    auto td = util::Texture(format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    td.Width = td.Height = n;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+    UINT64 size = 0, rowBytes = 0;
+    UINT rows = 0;
+    g.device->GetCopyableFootprints(&td, 0, 1, 0, &fp, &rows, &rowBytes, &size);
+    if (rows != n || rowBytes != n*8) throw std::runtime_error("invalid ripples footprint");
+    auto bufferDesc = D3D12_RESOURCE_DESC{};
+    bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bufferDesc.Width = size;
+    bufferDesc.Height = bufferDesc.DepthOrArraySize = bufferDesc.MipLevels = 1;
+    bufferDesc.SampleDesc.Count = 1;
+    bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    const auto seed = util::Resource(g, D3D12_HEAP_TYPE_UPLOAD, bufferDesc, D3D12_RESOURCE_STATE_GENERIC_READ);
+    std::vector<uint16_t> init(pixelCount*channels);
+    for (UINT y=0;y<n;++y) for (UINT x=0;x<n;++x) {
+        const int ax=int(x)-54, ay=int(y)-61, bx=int(x)-1, by=int(y)-95;
+        auto& v=init[(y*n+x)*channels];
+        if (ax*ax+ay*ay<19) v=0x3400; // 0.25
+        if (bx*bx+by*by<7) v=0x3000;   // 0.125, near the boundary
+    }
+    void* memory=nullptr;
+    const D3D12_RANGE no{0,0};
+    Check(seed->Map(0,&no,&memory),"Map ripples seed");
+    for (UINT y=0;y<n;++y)
+        std::memcpy(static_cast<uint8_t*>(memory)+fp.Offset+y*fp.Footprint.RowPitch,init.data()+y*n*channels,
+                    static_cast<size_t>(rowBytes));
+    seed->Unmap(0,nullptr);
+
+    D3D12_DESCRIPTOR_HEAP_DESC sd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,8,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,0};
+    D3D12_DESCRIPTOR_HEAP_DESC rd{D3D12_DESCRIPTOR_HEAP_TYPE_RTV,4,D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
+    ComPtr<ID3D12DescriptorHeap> shaderHeap, targetHeap;
+    Check(g.device->CreateDescriptorHeap(&sd,IID_PPV_ARGS(&shaderHeap)),"Create ripple SRV heap");
+    Check(g.device->CreateDescriptorHeap(&rd,IID_PPV_ARGS(&targetHeap)),"Create ripple RTV heap");
+    const auto si=g.device->GetDescriptorHandleIncrementSize(sd.Type);
+    const auto ri=g.device->GetDescriptorHandleIncrementSize(rd.Type);
+    ComPtr<ID3D12Resource> t[4];
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv[4]{};
+    D3D12_GPU_DESCRIPTOR_HANDLE gpuSrv[4]{};
+    for(UINT i=0;i<4;++i){
+        t[i]=util::Resource(g,D3D12_HEAP_TYPE_DEFAULT,td,i%2==0?D3D12_RESOURCE_STATE_COPY_DEST:D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        auto h=shaderHeap->GetCPUDescriptorHandleForHeapStart(); h.ptr+=SIZE_T(i*2*si);
+        g.device->CreateShaderResourceView(t[i].Get(),nullptr,h);
+        h.ptr+=si;
+        g.device->CreateShaderResourceView(t[i].Get(),nullptr,h);
+        gpuSrv[i]=shaderHeap->GetGPUDescriptorHandleForHeapStart(); gpuSrv[i].ptr+=UINT64(i*2*si);
+        rtv[i]=targetHeap->GetCPUDescriptorHandleForHeapStart(); rtv[i].ptr+=SIZE_T(i*ri);
+        g.device->CreateRenderTargetView(t[i].Get(),nullptr,rtv[i]);
+    }
+    const auto rbA=CreateReadback(g.device.Get(),size),rbB=CreateReadback(g.device.Get(),size);
+    const auto packed=[&](ID3D12Resource* b){
+        D3D12_TEXTURE_COPY_LOCATION loc{};
+        loc.pResource=b; loc.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; loc.PlacedFootprint=fp;
+        return loc;
+    };
+    const auto read=[&](ID3D12Resource* b){
+        const D3D12_RANGE span{0,static_cast<SIZE_T>(size)};
+        void* mem=nullptr;
+        Check(b->Map(0,&span,&mem),"Map ripple readback");
+        std::vector<uint16_t> out(pixelCount*channels);
+        for(UINT y=0;y<n;++y)
+            std::memcpy(out.data()+y*n*channels,static_cast<const uint8_t*>(mem)+fp.Offset+y*fp.Footprint.RowPitch,
+                        static_cast<size_t>(rowBytes));
+        b->Unmap(0,&no);
+        return out;
+    };
+    const auto half=[](uint16_t bits) {
+        const int exponent=int((bits>>10)&31);
+        if(exponent==31) throw std::runtime_error("nonfinite ripple output");
+        const int mantissa=bits&1023;
+        const float v=std::ldexp(float(exponent?mantissa+1024:mantissa),exponent?exponent-25:-24);
+        return bits&0x8000?-v:v;
+    };
+    std::vector<uint16_t> previous=init;
+    for(UINT step=0;step<12;++step){
+        Check(g.allocator->Reset(),"Reset ripple allocator");
+        Check(g.list->Reset(g.allocator.Get(),nullptr),"Reset ripple list");
+        if(step==0) for(UINT i:{0u,2u}){
+            const auto src=packed(seed.Get()),dst=util::Subresource(t[i].Get());
+            g.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+            util::Transition(g,t[i].Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+        ID3D12DescriptorHeap* heaps[]={shaderHeap.Get()};
+        g.list->SetDescriptorHeaps(1,heaps);
+        g.list->SetGraphicsRootSignature(root.Get());
+        const D3D12_VIEWPORT vp{0,0,float(n),float(n),0,1};
+        const D3D12_RECT rect{0,0,n,n};
+        g.list->RSSetViewports(1,&vp);
+        g.list->RSSetScissorRects(1,&rect);
+        g.list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        for(UINT base:{0u,2u}){
+            const UINT i=base+(step%2), j=base+1-(step%2);
+            util::Transition(g,t[j].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+            g.list->OMSetRenderTargets(1,&rtv[j],FALSE,nullptr);
+            g.list->SetGraphicsRootDescriptorTable(0,gpuSrv[i]);
+            g.list->SetPipelineState(base==0?ref.Get():lift.Get());
+            g.list->DrawInstanced(3,1,0,0);
+            util::Transition(g,t[j].Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            const auto src=util::Subresource(t[j].Get()), dst=packed(base==0?rbA.Get():rbB.Get());
+            g.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+            util::Transition(g,t[j].Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+        Check(g.list->Close(),"Close ripple list");
+        ID3D12CommandList* lists[]={g.list.Get()};
+        g.queue->ExecuteCommandLists(1,lists);
+        WaitForGpu(g);
+        const auto a=read(rbA.Get()), b=read(rbB.Get());
+        float maxError=0;
+        bool neg=false,pos=false;
+        for(UINT k=0;k<pixelCount*channels;++k){
+            const float q=half(b[k]);
+            maxError=std::max(maxError,std::abs(half(a[k])-q));
+            if(k%channels>=2){neg|=q<-.01f; pos|=q>.01f;}
+        }
+        std::printf("OpenMW ripple DXIL on D3D12 WARP step %u: %u pixels, max deviation %.8f\n",step+1,pixelCount,maxError);
+        if(maxError>.02f || !neg || !pos || b==previous)
+            throw std::runtime_error("ripple replay failed comparison or motion control");
+        previous=b;
+        if(step==0||step==5||step==11){
+            const auto rgb=[&](const std::vector<uint16_t>& data){
+                std::vector<uint32_t> out(pixelCount,0xff000000u);
+                for(UINT k=0;k<pixelCount;++k){
+                    const float z=half(data[k*channels]);
+                    const float color[]={.15f+z*1.1f,.25f+z*1.1f,.39f+z*.9f};
+                    for(UINT j=0;j<3;++j) out[k]|=static_cast<uint32_t>(std::lround(255*std::clamp(color[j],0.f,1.f)))<<(8*j);
+                }
+                return out;
+            };
+            const auto where=output/("step-"+std::to_string(step+1));
+            fs::create_directories(where);
+            WritePpm(where/"antes.ppm",n,n,rgb(a));
+            WritePpm(where/"despues.ppm",n,n,rgb(b));
+        }
+    }
+}
