@@ -15,6 +15,16 @@ jobs:
       - name: Build
         shell: cmd
         run: build.bat --rdna2-probe --hsaco
+      - name: Verify the translated SuperTuxKart motion blur DXIL on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --stk-motion stk-motion
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py stk-motion
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-stk-motion
+          path: stk-motion/*.png
+          if-no-files-found: error
       - name: Translate synthetic RDNA 2 and verify on WARP
         run: build/bin/wave64_prefix_test.exe --rdna2-probe
       - name: Translate linked AMDHSA code object and verify on WARP
