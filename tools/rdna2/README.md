@@ -197,6 +197,36 @@ En Windows, `build.bat --rdna2-probe --hsaco` incluye el shader.
 resultados con la CPU en WARP, incluidos los ceros de parejas ausentes y
 los 63 centinelas del grupo parcial.
 
+## Demo de posprocesado nocturno
+
+La escena original de pixel art se dibuja a 320×180 con un pase de
+cómputo D3D12 escrito en HLSL. Un segundo pase aplica el filtro de color
+desde `night_grade.hsaco`, compilado con Clang 19.1.7 y traducido a DXIL.
+Las dos etapas operan sobre buffers RGBA8 empaquetados; no son texturas
+ni un pase integrado en un motor. El banco relee y vuelve a subir el
+fotograma entre pases para verificar los píxeles, no para medir rendimiento.
+Los dos pases usan exclusivamente WARP.
+
+```bat
+python -m pip install -r tools/rdna2/requirements-hsaco.txt
+build.bat --rdna2-probe --hsaco
+build\bin\wave64_prefix_test.exe --rdna2-night-demo night-demo
+python tools/rdna2/export_night_demo.py night-demo
+```
+
+La demo compara los 57 600 píxeles del filtro con una referencia CPU y
+verifica también un grupo sobrante de 128 posiciones fuera del rango.
+Exporta `antes.png`, `despues.png` y una `comparativa.png` vertical; la CI
+publica las tres como el artefacto `rdna2-night-demo`.
+
+Para reconstruir y traducir solo el filtro:
+
+```sh
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx1030 -mwavefrontsize64 -mcode-object-version=5 -nogpulib -x cl -O2 -c tools/rdna2/night_grade.cl -o night_grade.o
+ld.lld -shared night_grade.o -o night_grade.hsaco
+python tools/rdna2/translate.py --kernel night_grade night_grade.hsaco night_grade.hlsl
+```
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

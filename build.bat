@@ -105,6 +105,10 @@ if /I "%~1"=="--rdna2-probe" (
         python -B "%SRC%\tools\rdna2\test_fused_exchange.py" || exit /b 1
         python -B "%SRC%\tools\rdna2\translate.py" --kernel fused_exchange "%SRC%\tools\rdna2\fused_exchange.hsaco" "%OUT%\rdna2_fused_exchange.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_fused_exchange.cso" "%OUT%\rdna2_fused_exchange.hlsl" || exit /b 1
+        python -B "%SRC%\tools\rdna2\test_night_grade.py" || exit /b 1
+        python -B "%SRC%\tools\rdna2\translate.py" --kernel night_grade "%SRC%\tools\rdna2\night_grade.hsaco" "%OUT%\rdna2_night_grade.hlsl" || exit /b 1
+        dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_grade.cso" "%OUT%\rdna2_night_grade.hlsl" || exit /b 1
+        dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_scene.cso" "%SRC%\shaders\rdna2_night_scene.hlsl" || exit /b 1
         for %%K in (pointwise_parity pointwise_threshold) do (
             python -B "%SRC%\tools\rdna2\translate.py" --kernel %%K "%SRC%\tools\rdna2\pointwise.hsaco" "%OUT%\rdna2_%%K.hlsl" || exit /b 1
             dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_%%K.cso" "%OUT%\rdna2_%%K.hlsl" || exit /b 1

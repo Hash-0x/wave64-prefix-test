@@ -1435,19 +1435,22 @@ void PrintUsage() {
 // Este prototipo solo se ejecuta en WARP. No cae al adaptador físico si falla.
 enum class Rdna2Probe { Raw, Hsaco, OpenCL, UniformLoop, DivergentLoop, FusedExchange };
 
-int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
-    Gpu g;
+void CreateRdna2WarpDevice(Gpu& g) {
     ComPtr<IDXGIFactory4> factory;
     Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2 (WARP)");
     Check(factory->EnumWarpAdapter(IID_PPV_ARGS(&g.adapter)), "EnumWarpAdapter");
     Check(g.adapter->GetDesc1(&g.desc), "GetDesc1 (WARP)");
     if (!(g.desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
-        std::fprintf(stderr, "ERROR: la prueba RDNA 2 exige un adaptador por software.\n");
-        return kExitSetupError;
+        throw std::runtime_error("la prueba RDNA 2 exige un adaptador por software");
     }
     Check(D3D12CreateDevice(g.adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g.device)),
           "D3D12CreateDevice (WARP)");
     CreateCommandObjects(g);
+}
+
+int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
+    Gpu g;
+    CreateRdna2WarpDevice(g);
     CreateRootSignature(g);
 
     constexpr UINT groups = 4;
@@ -1588,9 +1591,67 @@ int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
     return straight && split && lds && global ? kExitPass : kExitLogicalFail;
 }
 
+void WriteDemoPpm(const fs::path& path, UINT width, UINT height,
+                  const std::vector<uint32_t>& packed) {
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file << "P6\n" << width << " " << height << "\n255\n";
+    std::vector<uint8_t> rgb(static_cast<size_t>(width) * height * 3);
+    for (size_t i = 0; i < rgb.size() / 3; ++i) {
+        rgb[i * 3] = static_cast<uint8_t>(packed[i]);
+        rgb[i * 3 + 1] = static_cast<uint8_t>(packed[i] >> 8);
+        rgb[i * 3 + 2] = static_cast<uint8_t>(packed[i] >> 16);
+    }
+    file.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    file.close();
+}
+
+int RunRdna2NightDemo(const fs::path& outputDir) {
+    Gpu g;
+    CreateRdna2WarpDevice(g);
+    CreateRootSignature(g, true);
+
+    constexpr UINT width = 320, height = 180, count = width * height;
+    constexpr UINT groupSize = 128;
+    constexpr UINT groups = (count + groupSize - 1) / groupSize + 1; // Guard group.
+    constexpr UINT padded = groups * groupSize;
+    UploadInput(g, std::vector<uint32_t>{0}); // Scene pass does not read t0.
+    const auto shaders = ExeDir() / "shaders";
+    const auto scene = CreatePso(g, ReadBinary(shaders / "rdna2_night_scene.cso"), "night_scene");
+    const auto before = RunBufferPass<uint32_t>(g, scene.Get(), groups, padded, &count, width);
+
+    UploadInput(g, before);
+    const auto grade = CreatePso(g, ReadBinary(shaders / "rdna2_night_grade.cso"), "night_grade");
+    const auto after = RunBufferPass<uint32_t>(g, grade.Get(), groups, padded, &count);
+    UINT correct = 0, changed = 0, guard = 0;
+    for (UINT i = 0; i < count; ++i) {
+        const uint32_t p = before[i];
+        const uint32_t red = (p & 255u) / 4u;
+        const uint32_t green = ((p / 256u) % 256u) / 2u;
+        const uint32_t blue = ((p / 65536u) % 256u) / 2u + 48u;
+        const uint32_t ref = 0xFF000000u + blue * 65536u + green * 256u + red;
+        correct += (p >> 24) == 255u && after[i] == ref;
+        changed += p != after[i];
+    }
+    for (UINT i = count; i < padded; ++i)
+        guard += before[i] == kProbeGuard && after[i] == kProbeGuard;
+    const bool ok = correct == count && guard == padded - count && changed > count / 2;
+    std::printf("Postprocesado nocturno RDNA 2 -> DXIL en WARP: %u/%u pixeles, "
+                "%u/%u guardias intactas, %u modificados (%s)\n",
+                correct, count, guard, padded - count, changed, ok ? "PASS" : "FAIL");
+    if (!ok) return kExitLogicalFail;
+
+    fs::create_directories(outputDir);
+    WriteDemoPpm(outputDir / "antes.ppm", width, height, before);
+    WriteDemoPpm(outputDir / "despues.ppm", width, height, after);
+    return kExitPass;
+}
+
 // ------------------------------------------------------------------- main
 
 int Run(int argc, char** argv) {
+    if ((argc == 2 || argc == 3) && std::strcmp(argv[1], "--rdna2-night-demo") == 0)
+        return RunRdna2NightDemo(argc == 3 ? fs::path(argv[2]) : fs::path("rdna2-night-demo"));
     if (argc == 2 && std::strcmp(argv[1], "--rdna2-probe") == 0)
         return RunRdna2Probe();
     if (argc == 2 && std::strcmp(argv[1], "--rdna2-hsaco") == 0)

@@ -446,9 +446,35 @@ def translate_pointwise(blob, arguments, *, exchange=False):
                 body.append(f"        global_output.Store(byte_address, {expression(value)});")
                 stored = True
             width = 2
-        elif w & 0xFE000000 in (0x36000000, 0x3A000000, 0x4A000000, 0x02000000):
+        elif w & 0xFFFFFF00 in (0xD5480000, 0xD7710000, 0xD7720000):
+            ext = extension()
+            fields = (ext & 511, (ext >> 9) & 511, (ext >> 18) & 511)
+            if ext >> 27 or fields.count(255) > 1:
+                fail("unsupported three-operand integer modifiers")
+            if 255 in fields and pc + 2 >= len(words):
+                fail("truncated literal operand")
+            values = [f"0x{words[pc + 2]:08x}u" if field == 255 else expression(src(field))
+                      for field in fields]
+            a, b, c = values
+            if (w & 0xFFFFFF00) == 0xD5480000:  # v_bfe_u32
+                start, size = fields[1] - 128, fields[2] - 128
+                if not (0 <= start < 32 and 1 <= size <= 31 and start + size <= 32):
+                    fail("bitfield extraction requires a proven inline range")
+                expr = f"({a} >> {start}u) & 0x{((1 << size) - 1):08x}u"
+            elif (w & 0xFFFFFF00) == 0xD7710000:  # v_and_or_b32
+                expr = f"({a} & {b}) | {c}"
+            else:  # v_or3_b32
+                expr = f"{a} | {b} | {c}"
+            set_v(w & 255, emit(expr))
+            width = 3 if 255 in fields else 2
+        elif w & 0xFE000000 in (0x2C000000, 0x36000000, 0x3A000000, 0x4A000000, 0x02000000):
             op = w & 0xFE000000
-            lhs, rhs = src(w & 511), vg((w >> 9) & 255)
+            field = w & 511
+            if field == 255:
+                lhs, width = ("uint", f"0x{extension():08x}u"), 2
+            else:
+                lhs = src(field)
+            rhs = vg((w >> 9) & 255)
             if (exchange and phase == "output" and op == 0x3A000000
                     and lhs[0] == "uint" and rhs == ("lane",) and 128 <= (w & 511) <= 192):
                 set_v((w >> 17) & 255, ("peer", (w & 511) - 128))
@@ -459,6 +485,8 @@ def translate_pointwise(blob, arguments, *, exchange=False):
                 if vcc is None or vcc[0] != "bool":
                     fail("conditional select requires a tracked vector comparison")
                 expr = f"{vcc[1]} ? {b} : {a}"
+            elif op == 0x2C000000:  # v_lshrrev_b32_e32
+                expr = f"{b} >> ({a} & 31u)"
             else:
                 symbol = {0x36000000: "&", 0x3A000000: "^", 0x4A000000: "+"}[op]
                 expr = f"{a} {symbol} {b}"

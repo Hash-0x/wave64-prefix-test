@@ -27,6 +27,16 @@ jobs:
         run: build/bin/wave64_prefix_test.exe --rdna2-divergent
       - name: Translate compiled loop with LDS exchange and verify on WARP
         run: build/bin/wave64_prefix_test.exe --rdna2-exchange
+      - name: Render night demo with translated shader on WARP
+        run: |
+          build/bin/wave64_prefix_test.exe --rdna2-night-demo night-demo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py night-demo
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-night-demo
+          path: night-demo/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: wave64-prefix-test
