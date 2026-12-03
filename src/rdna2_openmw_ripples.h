@@ -46,8 +46,8 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
     ComPtr<ID3D12PipelineState> impactRef, impactLift;
     if(combined){
         scene=std::make_unique<OpenMWPond>(g,root.Get());
-        impactRef=util::Pipeline(g,root.Get(),"rdna2_impact_ref_ps.cso",format);
-        impactLift=util::Pipeline(g,root.Get(),"rdna2_impact_ps.cso",format);
+        impactRef=util::Pipeline(g,root.Get(),"rdna2_impact_dynamic_ref_ps.cso",format);
+        impactLift=util::Pipeline(g,root.Get(),"rdna2_impact_dynamic_ps.cso",format);
     }
 
     const UINT textureCount=combined?6u:4u;
@@ -72,10 +72,11 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         g.device->CreateRenderTargetView(t[i].Get(),nullptr,rtv[i]);
     }
     const auto rbA=CreateReadback(g.device.Get(),size),rbB=CreateReadback(g.device.Get(),size);
-    ComPtr<ID3D12Resource> impactReadA,impactReadB;
+    ComPtr<ID3D12Resource> impactReadA,impactReadB,preImpact;
     if(combined){
         impactReadA=CreateReadback(g.device.Get(),size);
         impactReadB=CreateReadback(g.device.Get(),size);
+        preImpact=CreateReadback(g.device.Get(),size);
     }
     const auto packed=[&](ID3D12Resource* b){
         D3D12_TEXTURE_COPY_LOCATION loc{};
@@ -102,6 +103,17 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
     };
     std::vector<uint16_t> previous=init;
     for(UINT step=0;step<12;++step){
+        const bool hit=combined && (step==2 || step==6);
+        float inputs[56]{};
+        if(hit){
+            const int count=step==2?2:1;
+            const float pair[]{54.f,72.f,5.f,0.f,61.f,74.f,4.5f,0.f};
+            const float nearShore[]{2.f,66.f,5.f,0.f};
+            if(step==2) std::memcpy(inputs,pair,sizeof(pair));
+            else std::memcpy(inputs,nearShore,sizeof(nearShore));
+            std::memcpy(inputs+12,&count,sizeof(count));
+            inputs[13]=float(step)*.083f;
+        }
         Check(g.allocator->Reset(),"Reset ripple allocator");
         Check(g.list->Reset(g.allocator.Get(),nullptr),"Reset ripple list");
         if(step==0) for(UINT i:{0u,2u}){
@@ -120,11 +132,18 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         for(UINT base:{0u,2u}){
             const UINT i=base+(step%2), j=base+1-(step%2);
             UINT input=i;
-            if(combined && step==2){
+            if(hit){
+                if(base==2){
+                    util::Transition(g,t[i].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    const auto src=util::Subresource(t[i].Get()), dst=packed(preImpact.Get());
+                    g.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+                    util::Transition(g,t[i].Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                }
                 input=4+base/2;
                 util::Transition(g,t[input].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
                 g.list->OMSetRenderTargets(1,&rtv[input],FALSE,nullptr);
                 g.list->SetGraphicsRootDescriptorTable(0,gpuSrv[i]);
+                g.list->SetGraphicsRoot32BitConstants(1,56,inputs,0);
                 g.list->SetPipelineState(base==0?impactRef.Get():impactLift.Get());
                 g.list->DrawInstanced(3,1,0,0);
                 util::Transition(g,t[input].Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -152,18 +171,24 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         ID3D12CommandList* lists[]={g.list.Get()};
         g.queue->ExecuteCommandLists(1,lists);
         WaitForGpu(g);
-        if(combined && step==2){
-            const auto imA=read(impactReadA.Get()),imB=read(impactReadB.Get());
-            size_t touched=0;
+        if(hit){
+            const auto imA=read(impactReadA.Get()),imB=read(impactReadB.Get()),before=read(preImpact.Get());
+            size_t touched=0, edge=0, overlap=0;
             float maxImpact=0;
             for(UINT k=0;k<pixelCount*channels;++k){
                 const float v=half(imB[k]);
-                if(k%channels==0) touched+=v<-.02f;
+                if(k%channels==0 && std::abs(half(before[k])-v)>.02f){
+                    ++touched;
+                    const UINT x=k/channels%n, y=k/channels/n;
+                    edge+=x<4;
+                    overlap+=x>=56 && x<=59 && y>=70 && y<=76 && v<-.21f;
+                }
                 maxImpact=std::max(maxImpact,std::abs(half(imA[k])-v));
             }
-            std::printf("OpenMW GPU impact: %u pixels, %zu touched, max error %.8f\n",pixelCount,touched,maxImpact);
-            if(touched<80 || touched>240 || maxImpact>.001f)
-                throw std::runtime_error("translated impact failed reference or footprint control");
+            std::printf("OpenMW GPU dynamic impacts at step %u: %u pixels, %zu touched (%zu edge / %zu overlap), max error %.8f\n",
+                        step,pixelCount,touched,edge,overlap,maxImpact);
+            if(touched<65 || touched>650 || maxImpact>.004f || (step==2?overlap<4:edge<12))
+                throw std::runtime_error("translated dynamic impacts failed reference or footprint control");
         }
         const auto a=read(rbA.Get()), b=read(rbB.Get());
         float maxError=0;

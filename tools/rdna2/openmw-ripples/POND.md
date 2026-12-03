@@ -2,7 +2,7 @@
 
 This WARP-only demo combines the machine-code-derived [ripple update](README.md)
 and [dielectric Fresnel](../openmw/README.md) in an original procedural 3D pond.
-The camera moves and a ball strikes the water at frame 2, when an impulse is
+The camera moves and two balls strike the water at frame 2 and another at frame 6; each impulse is
 generated from the translated OpenMW impact fragment (reference path uses an independent equivalent). The latest ripple normal texture is read by the
 pond pass in the same Direct3D command list without CPU readback between passes.
 Reference and translated paths update independent textures.

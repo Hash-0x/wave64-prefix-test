@@ -47,11 +47,19 @@ float4 pond_ps(float4 p : SV_Position) : SV_Target {
     float plane=-eye.y/min(-.0001,d.y);
     float3 pos=eye+d*plane;
     const float2 impact=float2(-.625,.5);
-    float3 ball=float3(impact.x,.18+(2-frame)*.48,impact.y);
-    float hit=sphere(eye,d,ball,.18);
-    if(hit>0 && hit<plane){
-        float3 n=normalize(eye+d*hit-ball);
-        return float4(float3(.89,.36,.12)*(.35+.65*saturate(dot(n,normalize(float3(-1,2,-1))))),1);
+    const float3 hitData[3]={float3(-.625,.5,2), float3(-.1875,.625,2), float3(-3.875,.125,6)};
+    const float3 palette[3]={float3(.89,.36,.12),float3(.38,.72,.87),float3(.99,.74,.24)};
+    float3 ball[3];
+    float nearest=plane;
+    int which=-1;
+    [unroll] for(int i=0;i<3;++i){
+        ball[i]=float3(hitData[i].x,.18+(hitData[i].z-frame)*.48,hitData[i].y);
+        float hit=sphere(eye,d,ball[i],.18);
+        if(hit>0 && hit<nearest){nearest=hit;which=i;}
+    }
+    if(which>=0){
+        float3 n=normalize(eye+d*nearest-ball[which]);
+        return float4(palette[which]*(.35+.65*saturate(dot(n,normalize(float3(-1,2,-1))))),1);
     }
     if(d.y>=0) return float4(sky(d),1);
     float2 uv=pos.xz*.125+.5;
@@ -69,10 +77,12 @@ float4 pond_ps(float4 p : SV_Position) : SV_Target {
     float f=fresnel(saturate(dot(-d,n)),eta);
     float3 reflected=sky(reflect(d,n));
     float3 bounce=normalize(reflect(d,n));
-    float3 toBall=ball-pos;
-    float along=max(0,dot(toBall,bounce));
-    float reflectionMask=(1-smoothstep(.12,.22,length(toBall-bounce*along)))*saturate(ball.y*3);
-    reflected=lerp(reflected,float3(.67,.24,.09),reflectionMask);
+    [unroll] for(int i=0;i<3;++i){
+        float3 toBall=ball[i]-pos;
+        float along=max(0,dot(toBall,bounce));
+        float reflectionMask=(1-smoothstep(.12,.22,length(toBall-bounce*along)))*saturate(ball[i].y*3);
+        reflected=lerp(reflected,palette[i]*.75,reflectionMask);
+    }
     float3 bend=refract(d,n,1/eta);
     float3 bed=pos+bend*(.72/max(.12,-bend.y));
     // Smooth band-limited patterns avoid a discontinuity when sample rounding differs.
@@ -81,6 +91,6 @@ float4 pond_ps(float4 p : SV_Position) : SV_Target {
     float shallow=smoothstep(3.55,3.98,shoreline);
     bottom=lerp(bottom,float3(.34,.29,.18),shallow*.8);
     float3 outRgb=lerp(bottom,reflected,f);
-    float shade=1-.33*exp(-dot(pos.xz-impact,pos.xz-impact)*4)*saturate(ball.y*3);
+    float shade=1-.33*exp(-dot(pos.xz-impact,pos.xz-impact)*4)*saturate(ball[0].y*3);
     return float4(saturate(outRgb*shade),.5+.45*f);
 }

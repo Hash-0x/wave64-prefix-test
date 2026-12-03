@@ -17,3 +17,22 @@ The [combined pond](../openmw-ripples/POND.md) now injects the impact on the GPU
 using the translated DXIL. The simulation samples that output on the same
 command list. The local CPU only seeds both initially flat surfaces and reads
 the test outputs for validation.
+
+## Dynamic impacts
+
+`prepare_dynamic.py` preserves the original loop and temporal multiplier.
+It binds a 64-byte std140 uniform block (three vec3 positions/radii at
+16-byte stride, signed count at byte 48, time at byte 52, vec2 offset at
+byte 56). The fixture clamps runtime counts to 0–3. The captured RDNA 2
+program preserves a backward branch and two hardware sine operations
+in turns. `lift_dynamic.py` checks the binary and the loop targets, lowers
+the indexed scalar uniform load and integer loop, and emits GLSL/HLSL,
+converting turns to radians for the target sine. The general upstream
+100-position capacity is not claimed.
+
+Rebuild the capture using the commands linked above, changing the
+preparation script to `prepare_dynamic.py`. The output is
+`dynamic-gfx1030.bin`. `compare_dynamic.py` checks all four counts with
+three times and two offsets: 393,216 pixels. The pond test uses two overlapping
+impacts at step 2 and a third adjacent to the edge at step 6, compares intermediate
+impact textures and the rendered result, and checks both footprints explicitly.
