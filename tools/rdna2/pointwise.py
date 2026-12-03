@@ -13,7 +13,9 @@ def translate_pointwise(blob, arguments):
     vector_pending = {}
     vcc = scc = None
     has_rounds = "rounds" in arguments.values()
-    loop_seen = False
+    loop_seen = divergent_seen = False
+    kernarg_live = True
+    input_register = input_value = None
     masked = branch = loaded = stored = False
     body = []
     pc = 0
@@ -69,6 +71,24 @@ def translate_pointwise(blob, arguments):
         displacement = words[at] & 0xFFFF
         return at + 1 + (displacement - 0x10000 if displacement & 0x8000 else displacement)
 
+    def recurrence(xad, operands):
+        accumulator = xad & 255
+        first, second, third = operands & 511, (operands >> 9) & 511, (operands >> 18) & 511
+        if (xad & 0xFFFFFF00 != 0xD7450000 or operands >> 27
+                or first != 256 + accumulator or accumulator != input_register):
+            fail("loop must update the loaded accumulator in place")
+        if not (128 <= second <= 192 and 128 <= third <= 192):
+            fail("loop XOR and add must use inline constants")
+        return accumulator, expression(src(second)), expression(src(third))
+
+    def emit_loop(value, rounds, cap, xor_value, add_value):
+        body.extend([
+            "        [loop]",
+            f"        for (uint remaining = min({rounds}, {cap}u); remaining != 0u; --remaining) {{",
+            f"            {value} = ({value} ^ {xor_value}) + {add_value};",
+            "        }",
+        ])
+
     def decode_loop():
         # Recognize a single natural loop with a zero-trip edge and a decrement
         # backedge. The two paths join with the same live VGPR holding either
@@ -86,32 +106,64 @@ def translate_pointwise(blob, arguments):
             fail("round count must be capped by an inline value from 1 to 16")
         if counter in scalar_pending or wait != 0xBF8C3F70:
             fail("loop must wait for the input value before updating it")
-        accumulator = xad & 255
-        first, second, third = operands & 511, (operands >> 9) & 511, (operands >> 18) & 511
-        if (xad & 0xFFFFFF00 != 0xD7450000 or operands >> 27
-                or first != 256 + accumulator or accumulator not in vector_pending):
-            fail("loop must update the loaded accumulator in place")
-        xor_value, add_value = expression(src(second)), expression(src(third))
-        # The recurrence's remaining operands must be uniform inline constants.
-        if not (128 <= second <= 192 and 128 <= third <= 192):
-            fail("loop XOR and add must use inline constants")
+        accumulator, xor_value, add_value = recurrence(xad, operands)
+        if vector_pending.get(accumulator) != input_value:
+            fail("loop accumulator must be the pending input load")
         if (decrement != (0x8100C100 | (counter << 16) | counter)
                 or compare != (0xBF068000 | counter)
                 or back & 0xFFFF0000 != 0xBF840000
                 or branch_target(exit_pc - 1) != pc + 2):
             fail("loop backedge must repeat the recurrence until the counter reaches zero")
 
-        value = expression(vector_pending[accumulator])
-        body.extend([
-            "        [loop]",
-            f"        for (uint remaining = min(round_count, {immediate}u); remaining != 0u; --remaining) {{",
-            f"            {value} = ({value} ^ {xor_value}) + {add_value};",
-            "        }",
-        ])
+        emit_loop(expression(input_value), "round_count", immediate, xor_value, add_value)
         # On the zero-trip path the native load is still pending; require its
         # tail wait before the store. The scalar counter is undefined at merge.
         scalar.pop(counter, None)
         return exit_pc
+
+    def decode_divergent():
+        # This compiler shape first excludes zero-trip lanes, then accumulates
+        # completed lanes and removes them from EXEC on each backedge.
+        compare_nonzero = words[pc]
+        counter = (compare_nonzero >> 9) & 255
+        if src(compare_nonzero & 511) != ("uint", "0u"):
+            fail("divergent loop must exclude zero-trip lanes")
+        original_rounds = expression(vg(counter))
+        if (pc + 12 >= len(words) or words[pc + 1] & 0xFFFF0000 != 0xBF880000
+                or branch_target(pc + 1) != pc + 12):
+            fail("zero-trip lanes must jump to the final EXEC join")
+        (cap, clear, decrement, xad, operands, compare_zero, accumulate, remove,
+         back, restore_exits, restore_bounds) = words[pc + 2:pc + 13]
+        immediate = (cap & 511) - 128
+        if (not 1 <= immediate <= 16
+                or cap != (0x26000000 | (counter << 17) | (counter << 9) | (128 + immediate))):
+            fail("divergent round count must be capped by an inline value from 1 to 16")
+        exits = (clear >> 16) & 127
+        saved = (restore_bounds >> 8) & 255
+        if (clear & 0xFF80FFFF != 0xBE800480 or exits > 100 or exits % 2
+                or exits in scalar_pending or exits + 1 in scalar_pending):
+            fail("expected a disjoint, empty finished-lane mask")
+        if (saved > 100 or saved % 2 or saved == exits
+                or restore_bounds != (0x88FE007E | (saved << 8))
+                or (sg(saved), sg(saved + 1)) != (("bounds_exec_lo",), ("bounds_exec_hi",))):
+            fail("loop must reconverge to the saved bounds EXEC mask")
+        accumulator, xor_value, add_value = recurrence(xad, operands)
+        if counter == accumulator or vg(accumulator) != input_value:
+            fail("divergent accumulator must be the completed input load")
+        if (decrement != (0x4A0000C1 | (counter << 17) | (counter << 9))
+                or compare_zero != (0x7D840080 | (counter << 9))
+                or accumulate != (0x8880006A | (exits << 16) | (exits << 8))
+                or remove != (0x8AFE007E | (exits << 8))
+                or back & 0xFFFF0000 != 0xBF890000
+                or branch_target(pc + 10) != pc + 4):
+            fail("divergent loop must retire completed lanes and branch back to the decrement")
+        if restore_exits != (0x88FE007E | (exits << 8)):
+            fail("loop must restore finished lanes before joining zero-trip lanes")
+        emit_loop(expression(input_value), original_rounds, immediate, xor_value, add_value)
+        scalar.pop(exits, None)
+        scalar.pop(exits + 1, None)
+        vector.pop(counter, None)
+        return pc + 13, exits
 
     while pc < len(words):
         w = words[pc]
@@ -129,7 +181,7 @@ def translate_pointwise(blob, arguments):
             dst = (w >> 6) & 127
             ext = extension()
             offset = ext & 0x1FFFFF
-            if ((w & 0xFFFF003F) not in (0xF4000002, 0xF4040002, 0xF4080002)
+            if (not kernarg_live or (w & 0xFFFF003F) not in (0xF4000002, 0xF4040002, 0xF4080002)
                     or ext != (0xFA000000 | offset) or dst > 98):
                 fail("unsupported kernarg load operands")
             if w >> 16 == 0xF400:
@@ -172,11 +224,14 @@ def translate_pointwise(blob, arguments):
                 vcc = emit(f"{expression(a)} {op} {expression(b)}", "bool")
         elif w & 0xFF80FFFF == 0xBE80047E:  # s_mov_b64 saves full EXEC
             dst = (w >> 16) & 127
-            if (masked or dst % 2 or dst > 100
+            if ((masked and not branch) or dst % 2 or dst > 100
                     or any(reg in scalar_pending or reg in (4, 5) for reg in (dst, dst + 1))):
                 fail("unsupported EXEC save")
-            scalar.pop(dst, None)
-            scalar.pop(dst + 1, None)
+            if masked:
+                scalar[dst], scalar[dst + 1] = ("bounds_exec_lo",), ("bounds_exec_hi",)
+            else:
+                scalar.pop(dst, None)
+                scalar.pop(dst + 1, None)
         elif w == 0xD4D4007E:  # v_cmpx_gt_u32_e64 narrows EXEC directly
             ext = extension()
             if (masked or ext >> 18 or (src(ext & 511), src((ext >> 9) & 511))
@@ -184,6 +239,14 @@ def translate_pointwise(blob, arguments):
                 fail("EXEC compare must be exactly the proven bounds check")
             masked = True
             width = 2
+        elif w & 0xFFFE0000 == 0x7DAA0000:  # v_cmpx_ne_u32_e32 starts the divergent loop
+            if has_rounds or divergent_seen or not (branch and loaded) or vector_pending or scalar_pending:
+                fail("divergent loop requires a completed input load and the bounds mask")
+            pc, exits = decode_divergent()
+            kernarg_live &= exits != 4
+            divergent_seen = True
+            vcc = scc = None
+            continue
         elif w & 0xFFFF0000 == 0xBF060000:  # s_cmp_eq_u32
             if not (has_rounds and branch and not loop_seen
                     and src(w & 255) == ("rounds",) and src((w >> 8) & 255) == ("uint", "0u")):
@@ -252,7 +315,9 @@ def translate_pointwise(blob, arguments):
             if w == 0xDC308000:
                 if loaded:
                     fail("only one input load is supported")
-                vector_pending[value_reg] = emit("global_input.Load(byte_address)")
+                input_register = value_reg
+                input_value = emit("global_input.Load(byte_address)")
+                vector_pending[value_reg] = input_value
                 loaded = True
             else:
                 if not loaded or vector_pending:

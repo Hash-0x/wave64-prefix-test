@@ -1433,7 +1433,7 @@ void PrintUsage() {
 }
 
 // Este prototipo solo se ejecuta en WARP. No cae al adaptador físico si falla.
-enum class Rdna2Probe { Raw, Hsaco, OpenCL, UniformLoop };
+enum class Rdna2Probe { Raw, Hsaco, OpenCL, UniformLoop, DivergentLoop };
 
 int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
     Gpu g;
@@ -1499,7 +1499,8 @@ int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
         const auto globalPso = CreatePso(g, ReadBinary(shaders / globalFile), globalName);
         bool global = true;
         for (const UINT count : {256u, 193u}) {
-            if (mode == Rdna2Probe::UniformLoop && count != 193u) continue;
+            if (count != 193u && (mode == Rdna2Probe::UniformLoop || mode == Rdna2Probe::DivergentLoop))
+                continue;
             const UINT dispatchGroups = (count + ldsGroupSize - 1) / ldsGroupSize;
             const UINT padded = dispatchGroups * ldsGroupSize;
             const auto result = RunBufferPass<uint32_t>(g, globalPso.Get(), dispatchGroups, padded, &count, rounds);
@@ -1543,6 +1544,24 @@ int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
                 return value;
             }, rounds);
         }
+    } else if (mode == Rdna2Probe::DivergentLoop) {
+        // Every full wave mixes distinct exit points. Element 192 is the
+        // only valid element in the last wave, and takes the zero-trip path.
+        constexpr UINT trips[] = {0u, 3u, 16u, 31u};
+        global = true;
+        for (const bool mixed : {true, false}) {
+            auto values = input;
+            for (size_t i = 0; i < values.size(); ++i)
+                values[i] = (values[i] & ~31u) | (mixed ? trips[i % 4] : 0u);
+            UploadInput(g, values);
+            std::printf("divergent_loop: %s\n", mixed ? "0, 3, 16 y 31 por lane" : "cero vueltas en todas las lanes");
+            global &= verifyBuffers("divergent_loop", [&](UINT i, UINT) {
+                uint32_t value = values[i];
+                const UINT limit = mixed ? (i % 4 >= 2 ? 16u : trips[i % 4]) : 0u;
+                for (UINT n = 0; n < limit; ++n) value = (value ^ 21u) + 7u;
+                return value ^ 13u;
+            });
+        }
     } else {
         const char* name = mode == Rdna2Probe::Hsaco ? "global_lds_hsaco" : "global_lds_wave64";
         global = verifyBuffers(name, [&](UINT i, UINT count) {
@@ -1565,6 +1584,8 @@ int Run(int argc, char** argv) {
         return RunRdna2Probe(Rdna2Probe::OpenCL);
     if (argc == 2 && std::strcmp(argv[1], "--rdna2-loop") == 0)
         return RunRdna2Probe(Rdna2Probe::UniformLoop);
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-divergent") == 0)
+        return RunRdna2Probe(Rdna2Probe::DivergentLoop);
     int adapterIndex = -1;
     bool debug = false;
     bool bench = false;

@@ -152,6 +152,29 @@ En Windows, `build.bat --rdna2-probe --hsaco` incluye el shader. Al ejecutar
 y 63 centinelas por pasada para 0, 1, 4 y 16 vueltas. También se solicita 31
 para comprobar que se limita a 16.
 
+## Bucle divergente compilado desde OpenCL
+
+`divergent_loop.hsaco` se compila con Clang 19.1.7 desde
+`divergent_loop.cl`. Cada hilo toma el número de vueltas de su propio dato,
+con un máximo de 16. El perfil comprueba que las lanes de cero vueltas se
+salten el bucle, que las que terminan se acumulen y se retiren de EXEC, y que
+ambas se reincorporen antes de la transformación y escritura finales. El
+HLSL usa un contador por hilo dentro del control de límites original. No
+admite bucles anidados, barreras ni accesos a memoria dentro del cuerpo.
+
+```sh
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx1030 -mwavefrontsize64 -mcode-object-version=5 -nogpulib -x cl -O2 -c tools/rdna2/divergent_loop.cl -o divergent_loop.o
+ld.lld -shared divergent_loop.o -o divergent_loop.hsaco
+python tools/rdna2/translate.py --kernel divergent_loop divergent_loop.hsaco divergent_loop.hlsl
+python tools/rdna2/test_divergent_loop.py
+```
+
+En Windows, `build.bat --rdna2-probe --hsaco` incluye el shader. Al ejecutar
+`build\bin\wave64_prefix_test.exe --rdna2-divergent` se verifican dos
+pasadas de 193 elementos: una mezcla solicitudes de 0, 3, 16 y 31 vueltas;
+en la otra todos los hilos piden cero. Cada pasada comprueba 63 centinelas
+fuera del rango lógico, y todas se ejecutan exclusivamente en WARP.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.
