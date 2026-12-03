@@ -1,6 +1,9 @@
 #pragma once
 #include "rdna2_scrapyard_mesh.h"
 
+enum class MeshRoute { NativeLit, Reference, TranslatedVS, TranslatedVSPS };
+constexpr uint32_t kGraphicsClear = 0xff442d00u;
+
 // Native 3D raster pass. The translated RDNA 2 shader runs after this pass.
 struct ScrapyardRaster {
     ComPtr<ID3D12RootSignature> root;
@@ -9,6 +12,7 @@ struct ScrapyardRaster {
     ComPtr<ID3D12Resource> depth, vertices;
     D3D12_VERTEX_BUFFER_VIEW view{};
     UINT vertexCount = 0;
+    MeshRoute route = MeshRoute::NativeLit;
 
     static ComPtr<ID3D12DescriptorHeap> Heap(Gpu& g, D3D12_DESCRIPTOR_HEAP_TYPE type) {
         D3D12_DESCRIPTOR_HEAP_DESC desc{};
@@ -19,14 +23,19 @@ struct ScrapyardRaster {
         return result;
     }
 
-    void Init(Gpu& g, ID3D12Resource* target, UINT width, UINT height, float travel = 0.0f) {
-        D3D12_ROOT_PARAMETER param{};
-        param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants = {0, 0, 2};
-        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    void Init(Gpu& g, ID3D12Resource* target, UINT width, UINT height, float travel = 0.0f,
+              MeshRoute mode = MeshRoute::NativeLit) {
+        route = mode;
+        D3D12_ROOT_PARAMETER param[2]{};
+        param[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        param[0].Constants = {0, 0, 2};
+        param[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        param[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        param[1].Constants = {1, 0, 16};
+        param[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
         D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-        rootDesc.NumParameters = 1;
-        rootDesc.pParameters = &param;
+        rootDesc.NumParameters = mode == MeshRoute::NativeLit ? 1u : 2u;
+        rootDesc.pParameters = param;
         rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
         ComPtr<ID3DBlob> blob;
         Check(D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr),
@@ -73,8 +82,14 @@ struct ScrapyardRaster {
             Check(g.device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&result)), "CreateGraphicsPipelineState (3D)");
             return result;
         };
-        sky = makePso("rdna2_3d_sky_vs.cso", "rdna2_3d_sky_ps.cso", false);
-        mesh = makePso("rdna2_3d_mesh_vs.cso", "rdna2_3d_mesh_ps.cso", true);
+        if (mode == MeshRoute::NativeLit) {
+            sky = makePso("rdna2_3d_sky_vs.cso", "rdna2_3d_sky_ps.cso", false);
+            mesh = makePso("rdna2_3d_mesh_vs.cso", "rdna2_3d_mesh_ps.cso", true);
+        } else {
+            const char* vs = mode == MeshRoute::Reference ? "rdna2_camera_ref_vs.cso" : "rdna2_camera_pal_vs.cso";
+            const char* ps = mode == MeshRoute::TranslatedVSPS ? "rdna2_camera_pal_ps.cso" : "rdna2_camera_ref_ps.cso";
+            mesh = makePso(vs, ps, true);
+        }
 
         rtvHeap = Heap(g, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         dsvHeap = Heap(g, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
@@ -119,7 +134,7 @@ struct ScrapyardRaster {
         view = {vertices->GetGPUVirtualAddress(), bytes, static_cast<UINT>(sizeof(MeshVertex))};
     }
 
-    void Draw(Gpu& g, UINT width, UINT height) const {
+    void Draw(Gpu& g, UINT width, UINT height, bool alternateCamera = false) const {
         const D3D12_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
         const D3D12_RECT rect{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
         g.list->RSSetViewports(1, &viewport);
@@ -132,8 +147,28 @@ struct ScrapyardRaster {
         const UINT dims[] = {width, height};
         g.list->SetGraphicsRoot32BitConstants(0, 2, dims, 0);
         g.list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        g.list->SetPipelineState(sky.Get());
-        g.list->DrawInstanced(3, 1, 0, 0);
+        if (route == MeshRoute::NativeLit) {
+            g.list->SetPipelineState(sky.Get());
+            g.list->DrawInstanced(3, 1, 0, 0);
+        } else {
+            // Fixed-function background: no untranslated sky shader in this route.
+            const float color[] = {static_cast<float>(kGraphicsClear), 0, 0, 0};
+            g.list->ClearRenderTargetView(rtv, color, 0, nullptr);
+            const Vec3 eye = alternateCamera ? Vec3{-6.6f, 4.65f, -10.6f} : Vec3{7.2f, 4.2f, -11.2f};
+            const Vec3 ahead = Unit(Vec3{.1f, 1.15f, 2.4f} - eye);
+            const Vec3 right = Unit(Cross({0, 1, 0}, ahead));
+            const Vec3 up = Cross(ahead, right);
+            constexpr float focal = 2.22f, depthScale = 140.0f / 139.85f;
+            const Vec3 x = right * (focal * float(height) / float(width)), y = up * focal;
+            const Vec3 z = ahead * depthScale;
+            const auto eyeDot = [&](Vec3 row) { return row.x * eye.x + row.y * eye.y + row.z * eye.z; };
+            const float cameraRows[] = {
+                x.x, x.y, x.z, -eyeDot(x), y.x, y.y, y.z, -eyeDot(y),
+                z.x, z.y, z.z, -eyeDot(z) - .15f * depthScale,
+                ahead.x, ahead.y, ahead.z, -eyeDot(ahead)
+            };
+            g.list->SetGraphicsRoot32BitConstants(1, 16, cameraRows, 0);
+        }
         g.list->SetPipelineState(mesh.Get());
         g.list->IASetVertexBuffers(0, 1, &view);
         g.list->DrawInstanced(vertexCount, 1, 0, 0);

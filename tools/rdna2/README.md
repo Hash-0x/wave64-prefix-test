@@ -397,6 +397,38 @@ absoluta de 1e-5, centinelas y un contador de fallos que debe quedar a cero.
 Las pruebas usan 2×2, 17×11, 257×9 y 9×259, para cubrir lados, esquinas y
 más de un grupo en cada orientación.
 
+## Primer gráfico AMD PAL: vértices, píxeles y posprocesado
+
+Además de los kernels AMDHSA, se admite un perfil gráfico acotado de
+objetos AMD PAL gfx1030. LLVM compila los módulos originales de prueba
+`camera_color_vs.ll` y `camera_color_ps.ll` como etapas `amdgpu_vs` y
+`amdgpu_ps`, no como kernels de cómputo. El lector comprueba la etapa,
+el símbolo y los límites de código en ELF. Para vértices decodifica
+aritmética FP32 y exportaciones `pos0` y `param0`. Para píxeles enlaza
+las dos fases de interpolación de `attr0` con `COLOR0` de Direct3D,
+decodifica el empaquetado y exporta `mrt0` como un entero. No interpreta
+un paquete de shaders ni recupera la interfaz de un juego.
+
+```sh
+llc -march=amdgcn -mcpu=gfx1030 -mattr=+wavefrontsize64 -filetype=obj tools/rdna2/camera_color_vs.ll -o camera_color_vs.o
+llc -march=amdgcn -mcpu=gfx1030 -mattr=+wavefrontsize64 -filetype=obj tools/rdna2/camera_color_ps.ll -o camera_color_ps.o
+python tools/rdna2/translate_graphics.py --stage vs --entry camera_color_vs camera_color_vs.o camera_vs.hlsl
+python tools/rdna2/translate_graphics.py --stage ps --entry camera_color_ps camera_color_ps.o camera_ps.hlsl
+```
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe --3d-translated-graphics translated-graphics
+```
+
+La ruta experimental dibuja la malla del buggy y el puesto con color por
+vértice y profundidad, limpia el fondo por función fija y ejecuta el
+posprocesado RDNA 2 ya validado. En dos cámaras se compara la ruta
+HLSL de referencia primero con solo el VS traducido y después con VS
+y PS traducidos. Se exige igualdad de píxeles y que la cámara cambie
+realmente el encuadre. La variante original con iluminación y cielo
+HLSL no se modifica. Solo WARP; no es una conversión general de juegos.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

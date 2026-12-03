@@ -33,7 +33,8 @@ void CreateNightTextureSignature(Gpu& g) {
 }
 
 NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = false,
-                               bool nativeImage = false, bool outline = false, float travel = 0.0f) {
+                               bool nativeImage = false, bool outline = false, float travel = 0.0f,
+                               MeshRoute route = MeshRoute::NativeLit, bool alternateCamera = false) {
     if (!width || !height || width > 4096 || height > 4096)
         throw std::invalid_argument("invalid demo texture dimensions");
 
@@ -84,7 +85,7 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = f
     const auto scene = makeTexture(threeD ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, sceneState);
     const auto filtered = makeTexture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ScrapyardRaster raster;
-    if (threeD) raster.Init(g, scene.Get(), width, height, travel);
+    if (threeD) raster.Init(g, scene.Get(), width, height, travel, route);
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -150,7 +151,7 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = f
     // Both passes and both readback copies are submitted together. The
     // render-target/UAV-to-SRV transition separates the scene and filter.
     if (threeD) {
-        raster.Draw(g, width, height);
+        raster.Draw(g, width, height, alternateCamera);
     } else {
         g.list->SetComputeRootDescriptorTable(0, gpu(0));
         g.list->SetComputeRootDescriptorTable(1, gpu(1));

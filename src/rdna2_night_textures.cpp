@@ -200,6 +200,40 @@ void RenderMotion(Gpu& g, const fs::path& output) {
         prior = std::move(result);
     }
 }
+void VerifyGraphicsPipeline(Gpu& g, const fs::path& output) {
+    constexpr UINT width = 640, height = 360, pixels = width * height;
+    std::vector<uint32_t> first;
+    for (const bool alternate : {false, true}) {
+        const auto reference = RenderNightTextures(g, width, height, true, true, false, 0.0f,
+                                                   MeshRoute::Reference, alternate);
+        const auto vertex = RenderNightTextures(g, width, height, true, true, false, 0.0f,
+                                                MeshRoute::TranslatedVS, alternate);
+        auto full = RenderNightTextures(g, width, height, true, true, false, 0.0f,
+                                        MeshRoute::TranslatedVSPS, alternate);
+        UINT vsMatch = 0, allMatch = 0, postMatch = 0, geometry = 0, cameraDifference = 0;
+        for (UINT i = 0; i < pixels; ++i) {
+            vsMatch += vertex.before[i] == reference.before[i] && vertex.after[i] == reference.after[i];
+            allMatch += full.before[i] == reference.before[i] && full.after[i] == reference.after[i];
+            const uint32_t p = full.before[i];
+            const uint32_t r = (p & 255u) / 4u;
+            const uint32_t green = ((p / 256u) % 256u) / 2u;
+            const uint32_t b = ((p / 65536u) % 256u) / 2u + 48u;
+            postMatch += (p >> 24) == 255u && full.after[i] == 0xFF000000u + b * 65536u + green * 256u + r;
+            geometry += p != kGraphicsClear;
+            if (alternate) cameraDifference += p != first[i];
+        }
+        std::printf("WARP camara %u: VS %u/%u, VS+PS %u/%u, posproceso %u/%u, malla %u, diferencia %u\n",
+                    alternate ? 2u : 1u, vsMatch, pixels, allMatch, pixels, postMatch, pixels, geometry, cameraDifference);
+        if (vsMatch != pixels || allMatch != pixels || postMatch != pixels || geometry < 1000
+                || geometry > pixels - 1000 || (alternate && cameraDifference < 1000))
+            throw std::runtime_error("translated graphics pipeline does not match the reference");
+        const auto dir = output / (alternate ? "camara-2" : "camara-1");
+        fs::create_directories(dir);
+        WritePpm(dir / "antes.ppm", width, height, full.before);
+        WritePpm(dir / "despues.ppm", width, height, full.after);
+        if (!alternate) first = std::move(full.before);
+    }
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -214,22 +248,26 @@ int wmain(int argc, wchar_t** argv) {
             return 2;
         }
     }
+    const bool graphics = argc > 1 && std::wcscmp(argv[1], L"--3d-translated-graphics") == 0;
     const bool motion = argc > 1 && std::wcscmp(argv[1], L"--3d-moving-outline") == 0;
     const bool nativeImage = argc > 1 && std::wcscmp(argv[1], L"--3d-native-image") == 0;
     const bool threeD = nativeImage || (argc > 1 && std::wcscmp(argv[1], L"--3d") == 0);
-    const int first = threeD || motion ? 2 : 1;
+    const int first = threeD || motion || graphics ? 2 : 1;
     if (argc > first + 1) {
-        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image | --3d-moving-outline] [carpeta]\n");
+        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image | --3d-moving-outline | --3d-translated-graphics] [carpeta]\n");
         return 2;
     }
     const fs::path output = argc > first ? fs::path(argv[first]) :
-                            fs::path(motion ? L"rdna2-moving-outline" :
+                            fs::path(graphics ? L"rdna2-translated-graphics" :
+                                     motion ? L"rdna2-moving-outline" :
                                      nativeImage ? L"rdna2-native-image" :
                                      (threeD ? L"rdna2-night-3d" : L"rdna2-night-textures"));
     try {
         Gpu g;
         InitWarp(g);
-        if (motion) {
+        if (graphics) {
+            VerifyGraphicsPipeline(g, output);
+        } else if (motion) {
             RenderMotion(g, output);
         } else if (threeD) {
             Render(g, output, 640, 360, true, nativeImage);
