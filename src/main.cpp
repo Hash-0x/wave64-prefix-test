@@ -1392,12 +1392,58 @@ size_t PrintDebugMessages(ID3D12Device* device) {
 #include "cache.h"
 
 void PrintUsage() {
+    std::printf("Prueba experimental solo en WARP: wave64_prefix_test.exe --rdna2-probe\n");
     std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output] [--cache DIR]\n");
+}
+
+// Este prototipo solo se ejecuta en WARP. No cae al adaptador físico si falla.
+int RunRdna2Probe() {
+    Gpu g;
+    ComPtr<IDXGIFactory4> factory;
+    Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2 (WARP)");
+    Check(factory->EnumWarpAdapter(IID_PPV_ARGS(&g.adapter)), "EnumWarpAdapter");
+    Check(g.adapter->GetDesc1(&g.desc), "GetDesc1 (WARP)");
+    if (!(g.desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+        std::fprintf(stderr, "ERROR: la prueba RDNA 2 exige un adaptador por software.\n");
+        return kExitSetupError;
+    }
+    Check(D3D12CreateDevice(g.adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g.device)),
+          "D3D12CreateDevice (WARP)");
+    CreateCommandObjects(g);
+    CreateRootSignature(g);
+
+    constexpr UINT groups = 4;
+    constexpr uint32_t sourceLane = 40;
+    std::vector<uint32_t> input(groups * kLogicalWave);
+    for (uint32_t i = 0; i < input.size(); ++i)
+        input[i] = 0xFFFFFF00u + i * 7u;
+    UploadInput(g, input);
+    const auto shader = ExeDir() / "shaders" / "rdna2_readlane40.cso";
+    const auto pso = CreatePso(g, ReadBinary(shader), "RDNA 2 readlane40");
+    const auto result = RunPass(g, pso.Get(), groups);
+    size_t failures = 0;
+    for (uint32_t i = 0; i < input.size(); ++i) {
+        const uint32_t lane = i % kLogicalWave;
+        const uint32_t expected = input[i] + input[i - lane + sourceLane];
+        const Record& got = result[i];
+        if (got.value != expected || got.lane != lane || got.laneCount != kLogicalWave ||
+            got.waveId != kLogicalMarker) {
+            if (failures++ == 0) {
+                std::fprintf(stderr, "RDNA 2: primera discrepancia, elemento %u, esperado %u, obtenido %u.\n",
+                             i, expected, got.value);
+            }
+        }
+    }
+    std::printf("RDNA 2 gfx1030 -> DXIL en WARP: %zu/%zu valores correctos (%s)\n",
+                input.size() - failures, input.size(), failures ? "FAIL" : "PASS");
+    return failures ? kExitLogicalFail : kExitPass;
 }
 
 // ------------------------------------------------------------------- main
 
 int Run(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-probe") == 0)
+        return RunRdna2Probe();
     int adapterIndex = -1;
     bool debug = false;
     bool bench = false;

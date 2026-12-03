@@ -81,5 +81,10 @@ dxc -T cs_6_0 -E main -HV 2021 -D COMPUTE=1 -Fo "%OUT%\shaders\cache_cs.cso" "%S
 dxc -T ms_6_5 -E main -HV 2021 -D MESH=1 -Fo "%OUT%\shaders\cache_ms.cso" "%SRC%\shaders\cache.hlsl" || exit /b 1
 dxc -T ps_6_0 -E main -HV 2021 -D BIG=400 -Fo "%OUT%\shaders\cache_ps_big.cso" "%SRC%\shaders\cache.hlsl" || exit /b 1
 dxc -T cs_6_0 -E main -HV 2021 -D COMPUTE=1 -D BIG=400 -Fo "%OUT%\shaders\cache_cs_big.cso" "%SRC%\shaders\cache.hlsl" || exit /b 1
+if /I "%~1"=="--rdna2-probe" (
+    python -B "%SRC%\tools\rdna2\test_translate.py" || exit /b 1
+    python "%SRC%\tools\rdna2\translate.py" "%SRC%\tools\rdna2\readlane40.bin" "%OUT%\rdna2_readlane40.hlsl" || exit /b 1
+    dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_readlane40.cso" "%OUT%\rdna2_readlane40.hlsl" || exit /b 1
+)
 cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\main.cpp" /Fo:"%OUT%\\" /Fe:"%OUT%\wave64_prefix_test.exe" /link d3d12.lib dxgi.lib || exit /b 1
 echo BUILD OK
