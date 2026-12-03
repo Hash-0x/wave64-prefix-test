@@ -37,7 +37,24 @@ def main(folder):
     save_png(folder / "comparativa.png", width, height * 2 + 6, before + gap + after)
 
 
+def verify_texture_frames(folder, baseline):
+    for name in ("antes.ppm", "despues.ppm"):
+        width, height, reference = read_frame(baseline / name)
+        if read_frame(folder / name) != (width, height, reference):
+            raise ValueError(f"{name}: texture and buffer frames differ")
+        w, h, edge = read_frame(folder / "borde" / name)
+        if (w, h) != (width - 1, height - 1):
+            raise ValueError(f"{name}: unexpected edge frame size")
+        crop = b"".join(reference[y * width * 3:(y * width + w) * 3] for y in range(h))
+        if edge != crop:
+            raise ValueError(f"{name}: texture edge frame differs from cropped buffer frame")
+        print(f"{name}: {width * height}/{width * height} and {w * h}/{w * h} exact pixels")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: export_night_demo.py output-folder")
-    main(Path(sys.argv[1]))
+    if len(sys.argv) not in (2, 4) or (len(sys.argv) == 4 and sys.argv[2] != "--match-buffer"):
+        sys.exit("usage: export_night_demo.py output-folder [--match-buffer buffer-folder]")
+    target = Path(sys.argv[1])
+    if len(sys.argv) == 4:
+        verify_texture_frames(target, Path(sys.argv[3]))
+    main(target)

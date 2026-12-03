@@ -227,6 +227,32 @@ ld.lld -shared night_grade.o -o night_grade.hsaco
 python tools/rdna2/translate.py --kernel night_grade night_grade.hsaco night_grade.hlsl
 ```
 
+## La misma demo con dos texturas 2D
+
+`--texture2d` retargetea los accesos lineales ya validados de un kernel
+OpenCL punto a punto a `Texture2D<uint>` y `RWTexture2D<uint>`. El
+anfitrión usa `R32_UINT` con un RGBA8 empaquetado por texel, coordenadas
+2D y tiles de 16×8. No se descodifican instrucciones AMD de imagen:
+el filtro se traduce desde el mismo binario de buffers. No se acepta esta
+opción para kernels con LDS, bucles o parámetros escalares adicionales.
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe night-textures
+python tools/rdna2/export_night_demo.py night-textures
+```
+
+El ejecutable auxiliar no modifica el benchmark principal y registra ambos
+dispatches en la misma lista de comandos.
+Entre pases solo hay una transición de la textura de escritura a lectura
+de cómputo, sin copiar ni mapear el fotograma. Los dos readbacks se graban
+después del segundo dispatch. La CI ejecuta aparte el flujo con buffers y
+usa `--match-buffer` para cotejar cada píxel del original y del filtrado a
+320×180. El caso 319×179 se coteja con el recorte exacto de esos mismos
+fotogramas, para cubrir tiles parciales y filas con padding. Los PNG
+exportados a tamaño completo deben coincidir byte por byte. La CI los
+publica como `rdna2-night-textures`. Se sigue usando únicamente WARP.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

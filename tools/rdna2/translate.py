@@ -244,10 +244,12 @@ def translate(blob, group_size=WAVE_SIZE, *, global_buffers=False):
     return shader_source(shared, code, group_size)
 
 
-def translate_hsaco(blob, name):
+def translate_hsaco(blob, name, *, texture2d=False):
     code, offsets, lds_size, compiled = read_kernel(blob, name)
     if compiled:
-        return translate_pointwise(code, offsets, exchange=lds_size == 512)
+        return translate_pointwise(code, offsets, exchange=lds_size == 512, texture2d=texture2d)
+    if texture2d:
+        raise ValueError("the texture2d ABI requires a compiled pointwise kernel")
     if len(code) % 4 or not 10 * 4 < len(code) <= (10 + MAX_WORDS) * 4:
         raise ValueError("unexpected kernel instruction length")
     words = struct.unpack(f"<{len(code) // 4}I", code)
@@ -281,13 +283,18 @@ def main():
     parser.add_argument("--global-buffers", action="store_true",
                         help="use the fixed t0/u0/b0 global-buffer ABI (requires --group-size 128)")
     parser.add_argument("--kernel", help="select a named kernel from a linked AMDHSA .hsaco")
+    parser.add_argument("--texture2d", action="store_true",
+                        help="retarget a straight --kernel to two D3D12 R32_UINT textures")
     args = parser.parse_args()
     try:
+        if args.texture2d and args.kernel is None:
+            raise ValueError("--texture2d requires --kernel")
         with args.input.open("rb") as source:
             if args.kernel is not None:
                 if args.global_buffers or args.group_size is not None:
                     raise ValueError("--kernel gets its interface from ELF; omit raw input flags")
-                code = translate_hsaco(source.read(MAX_HSACO_BYTES + 1), args.kernel)
+                code = translate_hsaco(source.read(MAX_HSACO_BYTES + 1), args.kernel,
+                                       texture2d=args.texture2d)
             else:
                 code = translate(source.read(4 * MAX_WORDS + 1), args.group_size or WAVE_SIZE,
                                  global_buffers=args.global_buffers)

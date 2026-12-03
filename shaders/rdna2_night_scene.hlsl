@@ -1,7 +1,12 @@
 // Original pixel-art scene for the WARP-only post-process demo.
 // The scene pass is native HLSL; only the separate colour pass is translated.
+#if RDNA2_TEXTURE_TARGET
+RWTexture2D<uint> scene_pixels : register(u0);
+cbuffer SceneParams : register(b0) { uint width; uint height; };
+#else
 RWByteAddressBuffer scene_pixels : register(u0);
 cbuffer SceneParams : register(b0) { uint pixel_count; uint width; };
+#endif
 
 uint3 rgb(uint hex_rgb) {
     return uint3((hex_rgb >> 16) & 255u, (hex_rgb >> 8) & 255u, hex_rgb & 255u);
@@ -98,10 +103,22 @@ uint3 draw_scene(int2 p) {
     return col;
 }
 
+uint pack_rgb(uint3 c) {
+    return c.r | (c.g << 8u) | (c.b << 16u) | 0xFF000000u;
+}
+
+#if RDNA2_TEXTURE_TARGET
+[numthreads(16, 8, 1)]
+void main(uint3 dispatch_id : SV_DispatchThreadID) {
+    uint2 pixel = dispatch_id.xy;
+    if (pixel.x >= width || pixel.y >= height) return;
+    scene_pixels[pixel] = pack_rgb(draw_scene(int2(pixel)));
+}
+#else
 [numthreads(128, 1, 1)]
 void main(uint3 dispatch_id : SV_DispatchThreadID) {
     uint i = dispatch_id.x;
     if (i >= pixel_count) return;
-    uint3 c = draw_scene(int2(i % width, i / width));
-    scene_pixels.Store(i * 4u, c.r | (c.g << 8u) | (c.b << 16u) | 0xFF000000u);
+    scene_pixels.Store(i * 4u, pack_rgb(draw_scene(int2(i % width, i / width))));
 }
+#endif

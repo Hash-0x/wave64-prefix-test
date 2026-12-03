@@ -109,6 +109,10 @@ if /I "%~1"=="--rdna2-probe" (
         python -B "%SRC%\tools\rdna2\translate.py" --kernel night_grade "%SRC%\tools\rdna2\night_grade.hsaco" "%OUT%\rdna2_night_grade.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_grade.cso" "%OUT%\rdna2_night_grade.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_scene.cso" "%SRC%\shaders\rdna2_night_scene.hlsl" || exit /b 1
+        python -B "%SRC%\tools\rdna2\translate.py" --kernel night_grade --texture2d "%SRC%\tools\rdna2\night_grade.hsaco" "%OUT%\rdna2_night_grade_texture.hlsl" || exit /b 1
+        dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_grade_texture.cso" "%OUT%\rdna2_night_grade_texture.hlsl" || exit /b 1
+        dxc -T cs_6_0 -E main -HV 2021 -D RDNA2_TEXTURE_TARGET=1 -Fo "%OUT%\shaders\rdna2_night_scene_texture.cso" "%SRC%\shaders\rdna2_night_scene.hlsl" || exit /b 1
+        cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\rdna2_night_textures.cpp" /Fo:"%OUT%\rdna2_night_textures.obj" /Fe:"%OUT%\rdna2_night_textures.exe" /link d3d12.lib dxgi.lib || exit /b 1
         for %%K in (pointwise_parity pointwise_threshold) do (
             python -B "%SRC%\tools\rdna2\translate.py" --kernel %%K "%SRC%\tools\rdna2\pointwise.hsaco" "%OUT%\rdna2_%%K.hlsl" || exit /b 1
             dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_%%K.cso" "%OUT%\rdna2_%%K.hlsl" || exit /b 1

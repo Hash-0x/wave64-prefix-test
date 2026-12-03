@@ -32,6 +32,22 @@ jobs:
           build/bin/wave64_prefix_test.exe --rdna2-night-demo night-demo
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/rdna2/export_night_demo.py night-demo
+      - name: Verify the zero-round-trip texture demo on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe night-textures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py night-textures --match-buffer night-demo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($image in @('antes.png', 'despues.png', 'comparativa.png')) {
+            if ((Get-FileHash "night-demo/$image").Hash -ne (Get-FileHash "night-textures/$image").Hash) {
+              throw "Texture and buffer exports differ: $image"
+            }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-night-textures
+          path: night-textures/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: rdna2-night-demo
@@ -42,6 +58,7 @@ jobs:
           name: wave64-prefix-test
           path: |
             build/bin/wave64_prefix_test.exe
+            build/bin/rdna2_night_textures.exe
             build/bin/shaders
           if-no-files-found: error
       - name: 32 wave tests

@@ -2,7 +2,7 @@
 import struct
 
 
-def translate_pointwise(blob, arguments, *, exchange=False):
+def translate_pointwise(blob, arguments, *, exchange=False, texture2d=False):
     if not blob or len(blob) % 4 or len(blob) > 256:
         raise ValueError("expected a bounded pointwise instruction stream")
     words = struct.unpack(f"<{len(blob) // 4}I", blob)
@@ -13,6 +13,8 @@ def translate_pointwise(blob, arguments, *, exchange=False):
     vector_pending = {}
     vcc = scc = None
     has_rounds = "rounds" in arguments.values()
+    if texture2d and (exchange or has_rounds):
+        raise ValueError("the texture2d ABI requires a simple pointwise kernel without LDS or extra constants")
     loop_seen = divergent_seen = False
     kernarg_live = True
     input_register = input_value = None
@@ -434,7 +436,8 @@ def translate_pointwise(blob, arguments, *, exchange=False):
                 if loaded or (exchange and phase != "input"):
                     fail("only one load in the input block is supported")
                 input_register = value_reg
-                input_value = emit("global_input.Load(byte_address)")
+                input_value = emit("input_texture.Load(int3(pixel, 0))" if texture2d
+                                   else "global_input.Load(byte_address)")
                 vector_pending[value_reg] = input_value
                 loaded = True
             else:
@@ -443,7 +446,11 @@ def translate_pointwise(blob, arguments, *, exchange=False):
                 value = vg(value_reg)
                 if exchange and (phase != "output" or not lds_read or value != lds_peer):
                     fail("global store must write the synchronized LDS peer")
-                body.append(f"        global_output.Store(byte_address, {expression(value)});")
+                expr = expression(value)
+                if texture2d:
+                    body.append(f"        output_texture[pixel] = {expr};")
+                else:
+                    body.append(f"        global_output.Store(byte_address, {expr});")
                 stored = True
             width = 2
         elif w & 0xFFFFFF00 in (0xD5480000, 0xD7710000, 0xD7720000):
@@ -497,6 +504,23 @@ def translate_pointwise(blob, arguments, *, exchange=False):
     else:
         fail("missing s_endpgm")
 
+    if texture2d:
+        if divergent_seen:
+            raise ValueError("the texture2d ABI only supports straight pointwise kernels")
+        return "\n".join([
+            "// Generated from a compiled gfx1030 pointwise kernel, retargeted to D3D12 textures.",
+            "Texture2D<uint> input_texture : register(t0);",
+            "RWTexture2D<uint> output_texture : register(u0);",
+            "cbuffer TextureDimensions : register(b0) { uint width; uint height; };",
+            "[numthreads(16, 8, 1)]",
+            "void main(uint3 dispatch_id : SV_DispatchThreadID) {",
+            "    uint2 pixel = dispatch_id.xy;",
+            "    [branch] if (pixel.x < width && pixel.y < height) {",
+            *body,
+            "    }",
+            "}",
+            "",
+        ])
     if exchange:
         if not (lds_read and barrier and pre_barrier):
             fail("missing LDS exchange")
