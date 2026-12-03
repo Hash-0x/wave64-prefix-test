@@ -429,6 +429,49 @@ y PS traducidos. Se exige igualdad de píxeles y que la cámara cambie
 realmente el encuadre. La variante original con iluminación y cielo
 HLSL no se modifica. Solo WARP; no es una conversión general de juegos.
 
+## Prueba de juego: niebla de vkQuake
+
+La captura usa [`basic.vert` y `basic_notex.frag` de vkQuake](https://github.com/Novum/vkQuake/tree/c7ed7272dd230175383b8870f9a6ef856febd903/Shaders)
+del commit `c7ed7272dd230175383b8870f9a6ef856febd903`. Son los shaders de
+la [ruta gráfica sin textura del juego](https://github.com/Novum/vkQuake/blob/c7ed7272dd230175383b8870f9a6ef856febd903/Quake/renderer/pipeline.c#L1284-L1289).
+Los archivos originales y su licencia se conservan en
+`third_party/vkquake`; el fixture binario es un derivado de ese shader.
+Se usa una tubería Vulkan de captura RGBA8 y mezcla alfa: no se lanza la
+aplicación ni se redistribuyen mapas o datos de Quake.
+
+Con GLSLang y RADV 25.0.7, `RADV_FORCE_FAMILY=NAVI21` permite compilar los
+dos shaders originales para gfx1030 sin usar hardware. La captura extrae
+las palabras de máquina que imprime RADV mediante
+`VK_KHR_pipeline_executable_properties`, incluidas repeticiones. La ruta
+experimental de WARP usa un VS puente que proporciona el color y la W de
+clip como coordenada de niebla. Solo el fragmento original se levanta a
+HLSL. Ese lector valida interpolación, aritmética FP32, exponente y
+exportación comprimida de dos pares FP16. El VS compilado usa, entre
+otras cosas, estado NGG y cargas de vértices por descriptor; no está
+soportado por el perfil PAL sencillo anterior.
+
+```sh
+glslangValidator -V --target-env vulkan1.2 -o quake.vert.spv tools/rdna2/third_party/vkquake/basic.vert
+glslangValidator -V --target-env vulkan1.2 -o quake.frag.spv tools/rdna2/third_party/vkquake/basic_notex.frag
+cc -std=c17 -O2 tools/rdna2/capture_vkquake.c -lvulkan -o capture_vkquake
+MESA_SHADER_CACHE_DISABLE=true RADV_FORCE_FAMILY=NAVI21 ./capture_vkquake quake.vert.spv quake.frag.spv
+python tools/rdna2/extract_radv_words.py quake-1-2.txt quake-fog.bin
+python tools/rdna2/translate_radv_fog.py quake-fog.bin quake-fog.hlsl
+```
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe --vkquake-fog quake-fog
+python tools/rdna2/export_night_demo.py quake-fog
+```
+
+La CI dibuja la escena de prueba con tres densidades (0, 0,045 y 0,085)
+en WARP. Se comparan 230 400 píxeles por densidad con una referencia
+HLSL de la fórmula GLSL, permitiendo una unidad de RGBA8 por canal para
+las diferencias de redondeo del exportador FP16. Se exige además que
+la niebla cambie visualmente el fotograma. El artefacto se llama
+`rdna2-vkquake-fog`.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

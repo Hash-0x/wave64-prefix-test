@@ -200,6 +200,8 @@ void RenderMotion(Gpu& g, const fs::path& output) {
         prior = std::move(result);
     }
 }
+#include "rdna2_vkquake_probe.h"
+
 void VerifyGraphicsPipeline(Gpu& g, const fs::path& output) {
     constexpr UINT width = 640, height = 360, pixels = width * height;
     std::vector<uint32_t> first;
@@ -248,24 +250,27 @@ int wmain(int argc, wchar_t** argv) {
             return 2;
         }
     }
+    const bool quake = argc > 1 && std::wcscmp(argv[1], L"--vkquake-fog") == 0;
     const bool graphics = argc > 1 && std::wcscmp(argv[1], L"--3d-translated-graphics") == 0;
     const bool motion = argc > 1 && std::wcscmp(argv[1], L"--3d-moving-outline") == 0;
     const bool nativeImage = argc > 1 && std::wcscmp(argv[1], L"--3d-native-image") == 0;
     const bool threeD = nativeImage || (argc > 1 && std::wcscmp(argv[1], L"--3d") == 0);
-    const int first = threeD || motion || graphics ? 2 : 1;
+    const int first = threeD || motion || graphics || quake ? 2 : 1;
     if (argc > first + 1) {
-        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image | --3d-moving-outline | --3d-translated-graphics] [carpeta]\n");
+        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image | --3d-moving-outline | --3d-translated-graphics | --vkquake-fog] [carpeta]\n");
         return 2;
     }
     const fs::path output = argc > first ? fs::path(argv[first]) :
-                            fs::path(graphics ? L"rdna2-translated-graphics" :
+                            fs::path(quake ? L"rdna2-vkquake-fog" : graphics ? L"rdna2-translated-graphics" :
                                      motion ? L"rdna2-moving-outline" :
                                      nativeImage ? L"rdna2-native-image" :
                                      (threeD ? L"rdna2-night-3d" : L"rdna2-night-textures"));
     try {
         Gpu g;
         InitWarp(g);
-        if (graphics) {
+        if (quake) {
+            VerifyQuakeFog(g, output);
+        } else if (graphics) {
             VerifyGraphicsPipeline(g, output);
         } else if (motion) {
             RenderMotion(g, output);

@@ -79,6 +79,16 @@ jobs:
             python tools/rdna2/export_night_demo.py "translated-graphics/camara-$camera"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Verify vkQuake RADV fragment fog on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --vkquake-fog quake-fog
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py quake-fog
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-vkquake-fog
+          path: quake-fog/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: rdna2-translated-graphics

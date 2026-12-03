@@ -1,7 +1,7 @@
 #pragma once
 #include "rdna2_scrapyard_mesh.h"
 
-enum class MeshRoute { NativeLit, Reference, TranslatedVS, TranslatedVSPS };
+enum class MeshRoute { NativeLit, Reference, TranslatedVS, TranslatedVSPS, QuakeReference, QuakeFog };
 constexpr uint32_t kGraphicsClear = 0xff442d00u;
 
 // Native 3D raster pass. The translated RDNA 2 shader runs after this pass.
@@ -26,15 +26,19 @@ struct ScrapyardRaster {
     void Init(Gpu& g, ID3D12Resource* target, UINT width, UINT height, float travel = 0.0f,
               MeshRoute mode = MeshRoute::NativeLit) {
         route = mode;
-        D3D12_ROOT_PARAMETER param[2]{};
+        const bool quake = mode == MeshRoute::QuakeReference || mode == MeshRoute::QuakeFog;
+        D3D12_ROOT_PARAMETER param[3]{};
         param[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         param[0].Constants = {0, 0, 2};
         param[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         param[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         param[1].Constants = {1, 0, 16};
         param[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+        param[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        param[2].Constants = {2, 0, 4};
+        param[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-        rootDesc.NumParameters = mode == MeshRoute::NativeLit ? 1u : 2u;
+        rootDesc.NumParameters = quake ? 3u : (mode == MeshRoute::NativeLit ? 1u : 2u);
         rootDesc.pParameters = param;
         rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
         ComPtr<ID3DBlob> blob;
@@ -61,6 +65,14 @@ struct ScrapyardRaster {
                 D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_LOGIC_OP_NOOP,
                 static_cast<UINT8>(D3D12_COLOR_WRITE_ENABLE_RED)
             };
+            if (quake) {
+                auto& blend = pso.BlendState.RenderTarget[0];
+                blend.BlendEnable = TRUE;
+                blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+                blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+                blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+                blend.RenderTargetWriteMask = static_cast<UINT8>(D3D12_COLOR_WRITE_ENABLE_ALL);
+            }
             pso.SampleMask = UINT_MAX;
             pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
             pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
@@ -75,7 +87,7 @@ struct ScrapyardRaster {
             if (depthEnabled) pso.InputLayout = {attributes, static_cast<UINT>(sizeof(attributes) / sizeof(*attributes))};
             pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
             pso.NumRenderTargets = 1;
-            pso.RTVFormats[0] = kNightTextureFormat;
+            pso.RTVFormats[0] = target->GetDesc().Format;
             pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             pso.SampleDesc.Count = 1;
             ComPtr<ID3D12PipelineState> result;
@@ -85,6 +97,9 @@ struct ScrapyardRaster {
         if (mode == MeshRoute::NativeLit) {
             sky = makePso("rdna2_3d_sky_vs.cso", "rdna2_3d_sky_ps.cso", false);
             mesh = makePso("rdna2_3d_mesh_vs.cso", "rdna2_3d_mesh_ps.cso", true);
+        } else if (quake) {
+            mesh = makePso("rdna2_vkquake_probe_vs.cso",
+                          mode == MeshRoute::QuakeFog ? "rdna2_vkquake_fog.cso" : "rdna2_vkquake_ref_ps.cso", true);
         } else {
             const char* vs = mode == MeshRoute::Reference ? "rdna2_camera_ref_vs.cso" : "rdna2_camera_pal_vs.cso";
             const char* ps = mode == MeshRoute::TranslatedVSPS ? "rdna2_camera_pal_ps.cso" : "rdna2_camera_ref_ps.cso";
@@ -134,7 +149,7 @@ struct ScrapyardRaster {
         view = {vertices->GetGPUVirtualAddress(), bytes, static_cast<UINT>(sizeof(MeshVertex))};
     }
 
-    void Draw(Gpu& g, UINT width, UINT height, bool alternateCamera = false) const {
+    void Draw(Gpu& g, UINT width, UINT height, bool alternateCamera = false, float fogDensity = 0.0f) const {
         const D3D12_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
         const D3D12_RECT rect{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
         g.list->RSSetViewports(1, &viewport);
@@ -152,8 +167,14 @@ struct ScrapyardRaster {
             g.list->DrawInstanced(3, 1, 0, 0);
         } else {
             // Fixed-function background: no untranslated sky shader in this route.
+            const bool quake = route == MeshRoute::QuakeReference || route == MeshRoute::QuakeFog;
             const float color[] = {static_cast<float>(kGraphicsClear), 0, 0, 0};
-            g.list->ClearRenderTargetView(rtv, color, 0, nullptr);
+            const float fogClear[] = {.13f, .20f, .24f, 1.0f};
+            g.list->ClearRenderTargetView(rtv, quake ? fogClear : color, 0, nullptr);
+            if (quake) {
+                const float fogParams[] = {.49f, .65f, .63f, fogDensity};
+                g.list->SetGraphicsRoot32BitConstants(2, 4, fogParams, 0);
+            }
             const Vec3 eye = alternateCamera ? Vec3{-6.6f, 4.65f, -10.6f} : Vec3{7.2f, 4.2f, -11.2f};
             const Vec3 ahead = Unit(Vec3{.1f, 1.15f, 2.4f} - eye);
             const Vec3 right = Unit(Cross({0, 1, 0}, ahead));
