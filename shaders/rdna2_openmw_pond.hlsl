@@ -1,4 +1,4 @@
-// Procedural 3D pond fixture. Only the ripple update and Fresnel are lifted.
+// Procedural 3D pond fixture. The impact, ripple update and Fresnel are lifted.
 Texture2D<float4> RippleMap : register(t0);
 SamplerState PondSampler : register(s0);
 cbuffer Pond : register(b0) { float frame; float flat; };

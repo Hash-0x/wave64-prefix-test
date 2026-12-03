@@ -31,13 +31,7 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         if (ax*ax+ay*ay<19) v=0x3400; // 0.25
         if (bx*bx+by*by<7) v=0x3000;   // 0.125, near the boundary
     }
-    if(combined){
-        std::fill(init.begin(),init.end(),uint16_t{0});
-        for(UINT y=0;y<n;++y) for(UINT x=0;x<n;++x) {
-            const int dx=int(x)-54, dy=int(y)-72;
-            if(dx*dx+dy*dy<17) init[(y*n+x)*channels]=0x3600; // 0.375
-        }
-    }
+    if(combined) std::fill(init.begin(),init.end(),uint16_t{0});
     const D3D12_RANGE no{0,0};
     const auto writeSeed=[&](ID3D12Resource* b,const std::vector<uint16_t>& data){
         void* memory=nullptr;
@@ -48,26 +42,27 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         b->Unmap(0,nullptr);
     };
     writeSeed(seed.Get(),init);
-    ComPtr<ID3D12Resource> zero;
     std::unique_ptr<OpenMWPond> scene;
+    ComPtr<ID3D12PipelineState> impactRef, impactLift;
     if(combined){
-        zero=util::Resource(g,D3D12_HEAP_TYPE_UPLOAD,bufferDesc,D3D12_RESOURCE_STATE_GENERIC_READ);
-        writeSeed(zero.Get(),std::vector<uint16_t>(pixelCount*channels));
         scene=std::make_unique<OpenMWPond>(g,root.Get());
+        impactRef=util::Pipeline(g,root.Get(),"rdna2_impact_ref_ps.cso",format);
+        impactLift=util::Pipeline(g,root.Get(),"rdna2_impact_ps.cso",format);
     }
 
-    D3D12_DESCRIPTOR_HEAP_DESC sd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,8,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,0};
-    D3D12_DESCRIPTOR_HEAP_DESC rd{D3D12_DESCRIPTOR_HEAP_TYPE_RTV,4,D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
+    const UINT textureCount=combined?6u:4u;
+    D3D12_DESCRIPTOR_HEAP_DESC sd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,textureCount*2,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,0};
+    D3D12_DESCRIPTOR_HEAP_DESC rd{D3D12_DESCRIPTOR_HEAP_TYPE_RTV,textureCount,D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
     ComPtr<ID3D12DescriptorHeap> shaderHeap, targetHeap;
     Check(g.device->CreateDescriptorHeap(&sd,IID_PPV_ARGS(&shaderHeap)),"Create ripple SRV heap");
     Check(g.device->CreateDescriptorHeap(&rd,IID_PPV_ARGS(&targetHeap)),"Create ripple RTV heap");
     const auto si=g.device->GetDescriptorHandleIncrementSize(sd.Type);
     const auto ri=g.device->GetDescriptorHandleIncrementSize(rd.Type);
-    ComPtr<ID3D12Resource> t[4];
-    D3D12_CPU_DESCRIPTOR_HANDLE rtv[4]{};
-    D3D12_GPU_DESCRIPTOR_HANDLE gpuSrv[4]{};
-    for(UINT i=0;i<4;++i){
-        t[i]=util::Resource(g,D3D12_HEAP_TYPE_DEFAULT,td,i%2==0?D3D12_RESOURCE_STATE_COPY_DEST:D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    ComPtr<ID3D12Resource> t[6];
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv[6]{};
+    D3D12_GPU_DESCRIPTOR_HANDLE gpuSrv[6]{};
+    for(UINT i=0;i<textureCount;++i){
+        t[i]=util::Resource(g,D3D12_HEAP_TYPE_DEFAULT,td,(i<4 && i%2==0)?D3D12_RESOURCE_STATE_COPY_DEST:D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         auto h=shaderHeap->GetCPUDescriptorHandleForHeapStart(); h.ptr+=SIZE_T(i*2*si);
         g.device->CreateShaderResourceView(t[i].Get(),nullptr,h);
         h.ptr+=si;
@@ -77,6 +72,11 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         g.device->CreateRenderTargetView(t[i].Get(),nullptr,rtv[i]);
     }
     const auto rbA=CreateReadback(g.device.Get(),size),rbB=CreateReadback(g.device.Get(),size);
+    ComPtr<ID3D12Resource> impactReadA,impactReadB;
+    if(combined){
+        impactReadA=CreateReadback(g.device.Get(),size);
+        impactReadB=CreateReadback(g.device.Get(),size);
+    }
     const auto packed=[&](ID3D12Resource* b){
         D3D12_TEXTURE_COPY_LOCATION loc{};
         loc.pResource=b; loc.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; loc.PlacedFootprint=fp;
@@ -104,9 +104,8 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
     for(UINT step=0;step<12;++step){
         Check(g.allocator->Reset(),"Reset ripple allocator");
         Check(g.list->Reset(g.allocator.Get(),nullptr),"Reset ripple list");
-        if(step==0 || (combined && step==2)) for(UINT i:{0u,2u}){
-            if(step==2) util::Transition(g,t[i].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
-            const auto src=packed(combined&&step==0?zero.Get():seed.Get()),dst=util::Subresource(t[i].Get());
+        if(step==0) for(UINT i:{0u,2u}){
+            const auto src=packed(seed.Get()),dst=util::Subresource(t[i].Get());
             g.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
             util::Transition(g,t[i].Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         }
@@ -120,9 +119,22 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         g.list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         for(UINT base:{0u,2u}){
             const UINT i=base+(step%2), j=base+1-(step%2);
+            UINT input=i;
+            if(combined && step==2){
+                input=4+base/2;
+                util::Transition(g,t[input].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+                g.list->OMSetRenderTargets(1,&rtv[input],FALSE,nullptr);
+                g.list->SetGraphicsRootDescriptorTable(0,gpuSrv[i]);
+                g.list->SetPipelineState(base==0?impactRef.Get():impactLift.Get());
+                g.list->DrawInstanced(3,1,0,0);
+                util::Transition(g,t[input].Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
+                const auto src=util::Subresource(t[input].Get()),dst=packed(base==0?impactReadA.Get():impactReadB.Get());
+                g.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+                util::Transition(g,t[input].Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            }
             util::Transition(g,t[j].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
             g.list->OMSetRenderTargets(1,&rtv[j],FALSE,nullptr);
-            g.list->SetGraphicsRootDescriptorTable(0,gpuSrv[i]);
+            g.list->SetGraphicsRootDescriptorTable(0,gpuSrv[input]);
             g.list->SetPipelineState(base==0?ref.Get():lift.Get());
             g.list->DrawInstanced(3,1,0,0);
             util::Transition(g,t[j].Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -140,6 +152,19 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) 
         ID3D12CommandList* lists[]={g.list.Get()};
         g.queue->ExecuteCommandLists(1,lists);
         WaitForGpu(g);
+        if(combined && step==2){
+            const auto imA=read(impactReadA.Get()),imB=read(impactReadB.Get());
+            size_t touched=0;
+            float maxImpact=0;
+            for(UINT k=0;k<pixelCount*channels;++k){
+                const float v=half(imB[k]);
+                if(k%channels==0) touched+=v<-.02f;
+                maxImpact=std::max(maxImpact,std::abs(half(imA[k])-v));
+            }
+            std::printf("OpenMW GPU impact: %u pixels, %zu touched, max error %.8f\n",pixelCount,touched,maxImpact);
+            if(touched<80 || touched>240 || maxImpact>.001f)
+                throw std::runtime_error("translated impact failed reference or footprint control");
+        }
         const auto a=read(rbA.Get()), b=read(rbB.Get());
         float maxError=0;
         bool neg=false,pos=false;
