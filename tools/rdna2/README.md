@@ -1,10 +1,10 @@
-# RDNA 2 → DXIL: dos pruebas
+# RDNA 2 → DXIL: tres pruebas
 
-Prototipo para fragmentos sintéticos gfx1030 wave64, con los 64 hilos inicialmente activos.
+Prototipo para fragmentos sintéticos gfx1030 wave64, con todos los hilos inicialmente activos.
 Lee **bytes de instrucciones RDNA 2 reales**, genera HLSL y lo compila con DXC.
 No ejecuta el binario AMD directamente. No abre ELF, shaders de juegos ni
-binarios completos. No traduce memoria ni saltos generales. Admite solo el patrón
-de máscaras de ejecución (EXEC) descrito abajo.
+binarios completos. No traduce saltos generales ni memoria global. Admite el patrón
+de máscaras de ejecución (EXEC) y el intercambio LDS descritos abajo.
 
 El caso original, `readlane40`, recibe en `v0` un dato distinto por hilo. `v_readlane_b32` copia el
 dato del hilo 40 a un registro escalar y `v_add_nc_u32_e32` se lo suma al valor
@@ -20,6 +20,17 @@ complementaria y restauran EXEC. El traductor convierte ese patrón en un
 Ninguna barrera va dentro de la rama. Se rechazan patrones no reconocidos,
 máscaras anidadas y lecturas entre lanes con EXEC parcial.
 
+El tercer caso, `lds_swap_wave64`, usa dos waves de 64 hilos por grupo.
+Cada hilo calcula su dirección en bytes y escribe en LDS con `ds_write_b32`.
+El traductor exige `s_waitcnt lgkmcnt(0)` y `s_barrier` antes de la lectura.
+Después, cada hilo usa XOR 64 sobre su **índice dentro del grupo** para leer
+el dato de la otra wave con `ds_read_b32`, y el binario espera de nuevo antes
+de consumir el resultado. HLSL usa un único arreglo `groupshared` de 128
+elementos y una barrera de grupo incondicional. Las esperas RDNA se validan
+como parte del patrón; en HLSL, la barrera y la dependencia de datos preservan
+el orden. El perfil actual admite direcciones alineadas deducidas de esos
+índices, sin offsets adicionales, atomics ni máscaras parciales.
+
 ## Prueba en Windows sin GPU
 
 Necesita los requisitos habituales de `build.bat` y Python 3 para esta opción.
@@ -31,14 +42,17 @@ build\bin\wave64_prefix_test.exe --rdna2-probe
 ```
 
 El ejecutable selecciona directamente WARP (CPU) y falla si no está disponible.
-No hay ruta de respaldo a hardware. Compara 256 salidas de cada caso contra una referencia CPU
-independiente del decodificador y devuelve un código distinto de cero si difieren.
-La compilación normal no necesita Python ni incluye el shader experimental.
+No hay ruta de respaldo a hardware. Compara 256 salidas de cada prueba de wave y 512 del caso LDS (cuatro
+grupos de 128) contra una referencia CPU independiente del decodificador. Devuelve
+un código distinto de cero si difieren.
+La compilación normal no necesita Python ni incluye los shaders experimentales.
 
 ## Reproducir el binario o probar solo el decodificador
 
-Ambos archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.
-Para reproducir el segundo, sustituye `readlane40.s` por `split_wave64.s`.
+Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.
+Para regenerar los otros casos, sustituye el archivo `.s` de entrada. Para LDS
+usa `lds_swap_wave64.s` y añade `--group-size 128` al traducir: el tamaño del
+grupo forma parte de la interfaz del fragmento, no está en los bytes de `.text`.
 Con LLVM en el PATH, desde la raíz:
 
 ```sh

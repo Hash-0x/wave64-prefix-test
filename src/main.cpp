@@ -1412,37 +1412,49 @@ int RunRdna2Probe() {
     CreateRootSignature(g);
 
     constexpr UINT groups = 4;
-    std::vector<uint32_t> input(groups * kLogicalWave);
+    constexpr uint32_t ldsGroupSize = 2 * kLogicalWave;
+    std::vector<uint32_t> input(groups * ldsGroupSize);
     for (uint32_t i = 0; i < input.size(); ++i)
         input[i] = 0xFFFFFF00u + i * 7u;
     UploadInput(g, input);
 
     const auto shaders = ExeDir() / "shaders";
-    const auto verify = [&](const char* file, const char* name, bool split) {
+    const auto verify = [&](const char* file, const char* name, uint32_t groupSize,
+                            const auto& reference) {
         const auto pso = CreatePso(g, ReadBinary(shaders / file), name);
         const auto result = RunPass(g, pso.Get(), groups);
         size_t failures = 0;
-        for (uint32_t i = 0; i < input.size(); ++i) {
-            const uint32_t lane = i % kLogicalWave;
-            // Oráculo: no usa bytes, registros decodificados ni el HLSL generado.
-            const uint32_t sourceLane = (split && lane >= 32) ? 8u : 40u;
-            const uint32_t expected = input[i] + input[i - lane + sourceLane];
+        const uint32_t count = groups * groupSize;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t expected = reference(i);
             const Record& got = result[i];
-            if (got.value != expected || got.lane != lane || got.laneCount != kLogicalWave ||
-                got.waveId != kLogicalMarker) {
+            if (got.value != expected || got.lane != i % kLogicalWave ||
+                got.laneCount != kLogicalWave || got.waveId != kLogicalMarker) {
                 if (failures++ == 0) {
                     std::fprintf(stderr, "%s: elemento %u, esperado %u, obtenido %u.\n",
                                  name, i, expected, got.value);
                 }
             }
         }
-        std::printf("RDNA 2 gfx1030 -> DXIL en WARP (%s): %zu/%zu valores correctos (%s)\n",
-                    name, input.size() - failures, input.size(), failures ? "FAIL" : "PASS");
+        std::printf("RDNA 2 gfx1030 -> DXIL en WARP (%s): %zu/%u valores correctos (%s)\n",
+                    name, count - failures, count, failures ? "FAIL" : "PASS");
         return failures == 0;
     };
-    const bool straight = verify("rdna2_readlane40.cso", "readlane40", false);
-    const bool split = verify("rdna2_split_wave64.cso", "split_wave64", true);
-    return straight && split ? kExitPass : kExitLogicalFail;
+
+    // Oráculos independientes: no leen los bytes ni el shader generado.
+    const bool straight = verify("rdna2_readlane40.cso", "readlane40", kLogicalWave, [&](uint32_t i) {
+        return input[i] + input[i - i % kLogicalWave + 40];
+    });
+    const bool split = verify("rdna2_split_wave64.cso", "split_wave64", kLogicalWave, [&](uint32_t i) {
+        const uint32_t lane = i % kLogicalWave;
+        return input[i] + input[i - lane + (lane < 32 ? 40 : 8)];
+    });
+    const bool lds = verify("rdna2_lds_swap_wave64.cso", "lds_swap_wave64", ldsGroupSize, [&](uint32_t i) {
+        // La primera wave lee la segunda, y viceversa, dentro de cada grupo.
+        const uint32_t thread = i % ldsGroupSize;
+        return input[thread < kLogicalWave ? i + kLogicalWave : i - kLogicalWave];
+    });
+    return straight && split && lds ? kExitPass : kExitLogicalFail;
 }
 
 // ------------------------------------------------------------------- main

@@ -97,5 +97,54 @@ class SplitWaveTests(unittest.TestCase):
             self.shader()
 
 
+class LdsExchangeTests(unittest.TestCase):
+    def setUp(self):
+        blob = Path(__file__).with_name("lds_swap_wave64.bin").read_bytes()
+        self.words = list(struct.unpack(f"<{len(blob) // 4}I", blob))
+
+    def shader(self):
+        return translate(struct.pack(f"<{len(self.words)}I", *self.words), 128)
+
+    def test_decodes_ordered_cross_wave_exchange(self):
+        hlsl = self.shader()
+        self.assertIn("[numthreads(128, 1, 1)]", hlsl)
+        self.assertIn("groupshared uint lds_data[128];", hlsl)
+        store = hlsl.index("lds_data[v3 >> 2u] = v0;")
+        barrier = hlsl.index("GroupMemoryBarrierWithGroupSync();")
+        load = hlsl.index("uint v1 = lds_data[v4 >> 2u];")
+        self.assertLess(store, barrier)
+        self.assertLess(barrier, load)
+        self.assertIn("uint v4 = v2 ^ 64u;", hlsl)
+
+    def test_xor_mask_is_decoded_from_binary(self):
+        self.words[5] = (self.words[5] & ~0x1FF) | (128 + 32)
+        self.assertIn("v2 ^ 32u;", self.shader())
+
+    def test_rejects_missing_barrier(self):
+        del self.words[4]
+        with self.assertRaisesRegex(ValueError, "s_barrier"):
+            self.shader()
+
+    def test_rejects_missing_write_wait(self):
+        del self.words[3]
+        with self.assertRaisesRegex(ValueError, "after the LDS write"):
+            self.shader()
+
+    def test_rejects_missing_read_wait(self):
+        del self.words[9]
+        with self.assertRaisesRegex(ValueError, "after the LDS read"):
+            self.shader()
+
+    def test_rejects_unproven_byte_address(self):
+        self.words[8] ^= 1
+        with self.assertRaisesRegex(ValueError, "tracked address into v1"):
+            self.shader()
+
+    def test_rejects_nonzero_lds_offset(self):
+        self.words[1] |= 4
+        with self.assertRaisesRegex(ValueError, "zero offset"):
+            self.shader()
+
+
 if __name__ == "__main__":
     unittest.main()

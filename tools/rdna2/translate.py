@@ -9,10 +9,89 @@ WAVE_SIZE = 64
 MAX_WORDS = 32
 
 
-def translate(blob):
+def shader_source(shared, code, group_size):
+    return "\n".join([
+        "// Generated from a synthetic gfx1030 fragment; all lanes initially active.",
+        "StructuredBuffer<uint> input_values : register(t0);",
+        "RWStructuredBuffer<uint4> output_values : register(u0);",
+        *shared,
+        "",
+        f"[numthreads({group_size}, 1, 1)]",
+        "void main(uint3 dispatch_id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {",
+        "    uint v0 = input_values[dispatch_id.x];",
+        "    uint v2 = lane;",
+        *code,
+        f"    output_values[dispatch_id.x] = uint4(v1, lane % {WAVE_SIZE}u, {WAVE_SIZE}u, 0xC0DEu);",
+        "}",
+        "",
+    ])
+
+
+def translate_lds(words):
+    """Lower one ordered LDS exchange in a fully active 128-thread workgroup."""
+    group_size = 2 * WAVE_SIZE
+    pc = 0
+    code = []
+    initialized = {0, 2}
+
+    def take(name, mask=0, expected=0):
+        nonlocal pc
+        if pc >= len(words) or (words[pc] & mask) != expected:
+            raise ValueError(f"byte 0x{pc * 4:02x}: expected {name}")
+        word = words[pc]
+        pc += 1
+        return word
+
+    def vop2(name, opcode):
+        word = take(name, 0xFE000000, opcode)
+        return (word >> 17) & 0xFF, (word >> 9) & 0xFF, word & 0x1FF
+
+    def assign(reg, expression):
+        declaration = "" if reg in initialized else "uint "
+        code.append(f"    {declaration}v{reg} = {expression};")
+        initialized.add(reg)
+
+    def address(source):
+        dst, src, shift = vop2("v_lshlrev_b32_e32 for an LDS byte address", 0x34000000)
+        if dst in (0, 1, 2) or src != source or shift != 130:
+            raise ValueError("LDS address must be the tracked in-bounds index shifted left by 2")
+        assign(dst, f"v{src} << 2u")
+        return dst
+
+    write_addr = address(2)
+    take("ds_write_b32 with zero offset in LDS", 0xFFFFFFFF, 0xD8340000)
+    take("ds_write_b32 operands: tracked address and v0", 0xFFFFFFFF, write_addr)
+    code.append(f"    lds_data[v{write_addr} >> 2u] = v0;")
+
+    take("s_waitcnt lgkmcnt(0) after the LDS write", 0xFFFFFFFF, 0xBF8CC07F)
+    take("s_barrier before any LDS read", 0xFFFFFFFF, 0xBF8A0000)
+    # The validated wait + barrier lower to a single HLSL group barrier.
+    code.append("    GroupMemoryBarrierWithGroupSync();")
+
+    dst, src, immediate = vop2("v_xor_b32_e32 for the LDS read index", 0x3A000000)
+    if src != 2 or dst in (0, 1, 2) or not 128 <= immediate <= 192:
+        raise ValueError("LDS read index must XOR v2 with an inline mask 0–64")
+    assign(dst, f"v{src} ^ {immediate - 128}u")
+    # XOR with a mask below 128 preserves the proven index range [0, 127].
+    read_addr = address(dst)
+    take("ds_read_b32 with zero offset in LDS", 0xFFFFFFFF, 0xD8D80000)
+    take("ds_read_b32 operands: tracked address into v1", 0xFFFFFFFF, 0x01000000 | read_addr)
+    take("s_waitcnt lgkmcnt(0) after the LDS read", 0xFFFFFFFF, 0xBF8CC07F)
+    assign(1, f"lds_data[v{read_addr} >> 2u]")
+    take("s_endpgm", 0xFFFFFFFF, 0xBF810000)
+    if pc != len(words):
+        raise ValueError("trailing words after s_endpgm")
+    return shader_source([f"groupshared uint lds_data[{group_size}];"], code, group_size)
+
+
+def translate(blob, group_size=WAVE_SIZE):
     if not blob or len(blob) % 4 or len(blob) > 4 * MAX_WORDS:
         raise ValueError(f"expected 1–{MAX_WORDS} little-endian 32-bit words")
     words = struct.unpack(f"<{len(blob) // 4}I", blob)
+    if group_size == 2 * WAVE_SIZE:
+        return translate_lds(words)
+    if group_size != WAVE_SIZE:
+        raise ValueError("only 64-thread wave or 128-thread LDS profiles are supported")
     vectors, scalars = {0, 2}, set()  # v0 = input; v2 = logical lane ID
     shared, code = [], []
     phase = None  # one structured EXEC region at most: save, then, else, restored
@@ -119,31 +198,19 @@ def translate(blob):
     else:
         fail("missing s_endpgm")
 
-    return "\n".join([
-        "// Generated from a synthetic gfx1030 fragment; all 64 logical lanes active.",
-        "StructuredBuffer<uint> input_values : register(t0);",
-        "RWStructuredBuffer<uint4> output_values : register(u0);",
-        *shared,
-        "",
-        f"[numthreads({WAVE_SIZE}, 1, 1)]",
-        "void main(uint3 dispatch_id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {",
-        "    uint v0 = input_values[dispatch_id.x];",
-        "    uint v2 = lane;",
-        *code,
-        f"    output_values[dispatch_id.x] = uint4(v1, lane, {WAVE_SIZE}u, 0xC0DEu);",
-        "}",
-        "",
-    ])
+    return shader_source(shared, code, group_size)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="raw gfx1030 .text bytes (not ELF or DXIL)")
     parser.add_argument("output", type=Path, help="destination .hlsl")
+    parser.add_argument("--group-size", type=int, choices=(64, 128), default=64,
+                        help="workgroup ABI: 64 for wave instructions, 128 for the LDS exchange")
     args = parser.parse_args()
     try:
         with args.input.open("rb") as source:
-            code = translate(source.read(4 * MAX_WORDS + 1))
+            code = translate(source.read(4 * MAX_WORDS + 1), args.group_size)
         if args.input.resolve() == args.output.resolve():
             raise ValueError("input and output must be different files")
         args.output.write_text(code, encoding="utf-8")
