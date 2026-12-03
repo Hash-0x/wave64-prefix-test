@@ -112,6 +112,7 @@ ComPtr<ID3D12Resource> CreateReadback(ID3D12Device* device, UINT64 size) {
 
 struct NightFrames { std::vector<uint32_t> before, after; };
 #include "rdna2_night_texture.h"
+#include "rdna2_luxcore_test.h"
 
 void WritePpm(const fs::path& path, UINT width, UINT height, const std::vector<uint32_t>& pixels) {
     std::ofstream out(path, std::ios::binary);
@@ -201,6 +202,16 @@ void RenderMotion(Gpu& g, const fs::path& output) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--luxcore-linear") == 0) {
+        try {
+            Gpu g;
+            InitWarp(g);
+            return VerifyLuxCoreLinear(g);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "ERROR: %s\n", e.what());
+            return 2;
+        }
+    }
     const bool motion = argc > 1 && std::wcscmp(argv[1], L"--3d-moving-outline") == 0;
     const bool nativeImage = argc > 1 && std::wcscmp(argv[1], L"--3d-native-image") == 0;
     const bool threeD = nativeImage || (argc > 1 && std::wcscmp(argv[1], L"--3d") == 0);

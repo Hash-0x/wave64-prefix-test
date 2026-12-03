@@ -84,6 +84,39 @@ def _image_arguments(kernel, size):
     return roles
 
 
+def _linear_rgb_arguments(kernel, size):
+    args = kernel.get(".args")
+    if not isinstance(args, list) or not any(isinstance(a, dict) and a.get(".type_name") == "float*" for a in args):
+        return None
+    expected = {
+        ("filmWidth", "uint", "by_value"): ("width", 4),
+        ("filmHeight", "uint", "by_value"): ("height", 4),
+        ("channel_IMAGEPIPELINE", "float*", "global_buffer"): ("rgb", 8),
+        ("scale", "float", "by_value"): ("scale", 4),
+    }
+    if len(args) != len(expected):
+        raise ValueError("unsupported float buffer ABI: expected in-place RGB32F exposure")
+    roles, occupied = {}, set()
+    for arg in args:
+        if not isinstance(arg, dict):
+            raise ValueError("malformed RGB32F argument")
+        fields = (arg.get(".name"), arg.get(".type_name"), arg.get(".value_kind"))
+        if not all(isinstance(f, str) for f in fields) or fields not in expected:
+            raise ValueError("unsupported RGB32F argument")
+        role, width = expected[fields]
+        offset = arg.get(".offset")
+        if (type(offset) is not int or offset < 0 or offset % width or offset + width > size
+                or arg.get(".size") != width or role in roles
+                or (role == "rgb" and arg.get(".address_space") != "global")):
+            raise ValueError("invalid RGB32F argument range or role")
+        region = set(range(offset, offset + width))
+        if occupied & region:
+            raise ValueError("overlapping RGB32F arguments")
+        occupied |= region
+        roles[role] = offset
+    return roles
+
+
 def read_kernel(blob, name):
     """Return machine code, argument roles keyed by kernarg offsets, and entry profile."""
     try:
@@ -150,7 +183,11 @@ def read_kernel(blob, name):
         size = kernel.get(".kernarg_segment_size")
         if type(size) is not int or not 20 <= size <= 256 or size % 4:
             raise ValueError("unsupported kernarg segment size")
-        offsets = _image_arguments(kernel, size) if image2d else _arguments(kernel, size, lds_size)
+        rgb_args = _linear_rgb_arguments(kernel, size) if compiled and lds_size == 0 else None
+        if rgb_args is not None:
+            offsets = rgb_args
+        else:
+            offsets = _image_arguments(kernel, size) if image2d else _arguments(kernel, size, lds_size)
 
         def get_symbol(symbol_name, symbol_type, section_name, max_size):
             candidates = symbols.get_symbol_by_name(symbol_name) or []

@@ -334,6 +334,40 @@ lecturas incorrectas en las esquinas. Después se comparan con la CPU los
 tanto la escena como la máscara de contorno entre posiciones consecutivas.
 El artefacto `rdna2-moving-outline` contiene las ocho comparativas.
 
+## Prueba externa: exposición RGB de LuxCoreRender
+
+El kernel [`LinearToneMap_Apply` de LuxCoreRender 2.6](https://github.com/LuxCoreRender/LuxCore/blob/c8f10e9ddf5171fa705782a3da3f48123f96a4cb/include/slg/film/imagepipeline/plugins/tonemaps/tonemap_linear_funcs.cl)
+es código OpenCL de un motor de render de código abierto. Se conserva
+el archivo original, sin cambios, en `third_party/luxcore`, con su
+licencia Apache 2.0 y sus autores. El adaptador solo suministra
+`get_global_id` e `isinf` sin ROCm y fija el grupo de pruebas a 128 hilos.
+
+El lector valida la interfaz y la secuencia concreta emitida por Clang
+19.1.7: índice y límites, direcciones de 12 bytes por píxel, condición
+de omitir infinitos en rojo, tres multiplicaciones FP32 y escritura
+en el mismo buffer. No es un traductor general de coma flotante. En WARP
+se verifican 195 píxeles RGB32F por escala (×0,5 y ×1,75), los 61
+centinelas de cada despacho y casos con infinitos, NaN y cero negativo.
+
+```sh
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx1030 -mwavefrontsize64 -mcode-object-version=5 -nogpulib -cl-kernel-arg-info -x cl -O2 -c tools/rdna2/luxcore_linear_shim.cl -o luxcore_linear.o
+ld.lld -shared luxcore_linear.o -o luxcore_linear.hsaco
+python tools/rdna2/translate.py --kernel LinearToneMap_Apply luxcore_linear.hsaco luxcore_linear.hlsl
+python tools/rdna2/test_luxcore_linear.py
+```
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe --luxcore-linear
+```
+
+También se compiló el [desenfoque gaussiano de LuxCore](https://github.com/LuxCoreRender/LuxCore/blob/c8f10e9ddf5171fa705782a3da3f48123f96a4cb/include/slg/film/imagepipeline/plugins/plugin_gaussianblur3x3_funcs.cl)
+con un adaptador de las macros de carga y almacenamiento RGB y grupos
+de 256 como su anfitrión original. Ambos kernels se rechazaron antes de
+emitir HLSL por la forma del grupo. Su código generado, además, usa
+bucles por fila o columna, cargas de varios canales e instrucciones FP32
+como recíproco y ajuste del exponente que no cubre este perfil.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

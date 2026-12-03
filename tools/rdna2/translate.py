@@ -7,6 +7,7 @@ import sys
 
 from hsaco import MAX_HSACO_BYTES, read_kernel
 from image2d import translate_image2d
+from linear_rgb import translate_linear_rgb
 from pointwise import translate_pointwise
 
 WAVE_SIZE = 64
@@ -251,6 +252,10 @@ def translate_hsaco(blob, name, *, texture2d=False):
         if texture2d:
             raise ValueError("native image kernels do not use --texture2d retargeting")
         return translate_image2d(code, offsets, image_vgprs)
+    if compiled and "rgb" in offsets:
+        if texture2d:
+            raise ValueError("in-place RGB32F does not support --texture2d")
+        return translate_linear_rgb(code, offsets)
     if compiled:
         return translate_pointwise(code, offsets, exchange=lds_size == 512, texture2d=texture2d)
     if texture2d:
