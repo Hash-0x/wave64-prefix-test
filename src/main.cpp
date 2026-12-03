@@ -263,8 +263,8 @@ void CreateCommandObjects(Gpu& g) {
 
 // Raíz: t0 = SRV raíz (StructuredBuffer<uint>), u0 = UAV raíz (RWStructuredBuffer<uint4>).
 // Los descriptores raíz evitan necesitar descriptor heaps en un test tan pequeño.
-void CreateRootSignature(Gpu& g) {
-    D3D12_ROOT_PARAMETER params[2] = {};
+void CreateRootSignature(Gpu& g, bool probeConstants = false) {
+    D3D12_ROOT_PARAMETER params[3] = {};
     params[0].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_SRV;
     params[0].Descriptor.ShaderRegister = 0;
     params[0].Descriptor.RegisterSpace  = 0;
@@ -274,8 +274,14 @@ void CreateRootSignature(Gpu& g) {
     params[1].Descriptor.RegisterSpace  = 0;
     params[1].ShaderVisibility          = D3D12_SHADER_VISIBILITY_ALL;
 
+    if (probeConstants) {
+        params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[2].Constants.ShaderRegister = 0;
+        params[2].Constants.Num32BitValues = 2;
+        params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
     D3D12_ROOT_SIGNATURE_DESC desc{};
-    desc.NumParameters = 2;
+    desc.NumParameters = probeConstants ? 3u : 2u;
     desc.pParameters   = params;
     desc.Flags         = D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
@@ -360,25 +366,52 @@ ComPtr<ID3D12PipelineState> CreatePso(Gpu& g, const std::vector<uint8_t>& cso, c
     return pso;
 }
 
-// Ejecuta un shader sobre kNumGroups grupos de 64 hilos y devuelve la salida.
-// Cada pasada usa un búfer de salida nuevo (los recursos comprometidos se
-// crean a cero), de modo que un hilo que no escriba se detecta en la CPU.
-std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNumGroups) {
-    const UINT64 bytes = sizeof(Record) * kNumElems;
+// La prueba global inicializa toda la salida para detectar también escrituras omitidas.
+constexpr uint32_t kProbeGuard = 0xA57B09D1u;
+
+template <class T>
+std::vector<T> RunBufferPass(Gpu& g, ID3D12PipelineState* pso, UINT groups, size_t count,
+                             const UINT* logicalCount = nullptr, UINT rounds = 0) {
+    const UINT64 bytes = sizeof(T) * count;
     // Los búferes se crean en COMMON y se promocionan implícitamente a
     // UNORDERED_ACCESS en el primer uso.
     auto output   = CreateBuffer(g.device.Get(), bytes, D3D12_HEAP_TYPE_DEFAULT,
                                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                                 D3D12_RESOURCE_STATE_COMMON);
+                                 logicalCount ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON);
     auto readback = CreateBuffer(g.device.Get(), bytes, D3D12_HEAP_TYPE_READBACK,
                                  D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
 
     Check(g.allocator->Reset(), "ID3D12CommandAllocator::Reset");
     Check(g.list->Reset(g.allocator.Get(), pso), "ID3D12GraphicsCommandList::Reset");
 
+    ComPtr<ID3D12Resource> init;
+    if (logicalCount) {
+        init = CreateBuffer(g.device.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD,
+                            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* mapped = nullptr;
+        const D3D12_RANGE noRead{0, 0};
+        Check(init->Map(0, &noRead, &mapped), "Map (guardia)");
+        const std::vector<uint32_t> guard(static_cast<size_t>(bytes / sizeof(uint32_t)), kProbeGuard);
+        std::memcpy(mapped, guard.data(), guard.size() * sizeof(uint32_t));
+        init->Unmap(0, nullptr);
+        g.list->CopyResource(output.Get(), init.Get());
+
+        D3D12_RESOURCE_BARRIER before{};
+        before.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        before.Transition.pResource = output.Get();
+        before.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        before.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        before.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        g.list->ResourceBarrier(1, &before);
+    }
+
     g.list->SetComputeRootSignature(g.rootSignature.Get());
     g.list->SetComputeRootShaderResourceView(0, g.input->GetGPUVirtualAddress());
     g.list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
+    if (logicalCount) {
+        const UINT parameters[] = {*logicalCount, rounds};
+        g.list->SetComputeRoot32BitConstants(2, 2, parameters, 0);
+    }
     g.list->Dispatch(groups, 1, 1);
 
     D3D12_RESOURCE_BARRIER b{};
@@ -395,7 +428,7 @@ std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNum
     g.queue->ExecuteCommandLists(1, lists);
     WaitForGpu(g);
 
-    std::vector<Record> result(kNumElems);
+    std::vector<T> result(count);
     void* p = nullptr;
     const D3D12_RANGE readRange{0, static_cast<SIZE_T>(bytes)};
     Check(readback->Map(0, &readRange, &p), "Map (readback)");
@@ -403,6 +436,10 @@ std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNum
     const D3D12_RANGE noWrite{0, 0};
     readback->Unmap(0, &noWrite);
     return result;
+}
+
+std::vector<Record> RunPass(Gpu& g, ID3D12PipelineState* pso, UINT groups = kNumGroups) {
+    return RunBufferPass<Record>(g, pso, groups, kNumElems);
 }
 
 // --------------------------------------------------------------- tiempos
@@ -1395,9 +1432,238 @@ void PrintUsage() {
     std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output] [--cache DIR]\n");
 }
 
+// Este prototipo solo se ejecuta en WARP. No cae al adaptador físico si falla.
+enum class Rdna2Probe { Raw, Hsaco, OpenCL, UniformLoop, DivergentLoop, FusedExchange };
+
+void CreateRdna2WarpDevice(Gpu& g) {
+    ComPtr<IDXGIFactory4> factory;
+    Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2 (WARP)");
+    Check(factory->EnumWarpAdapter(IID_PPV_ARGS(&g.adapter)), "EnumWarpAdapter");
+    Check(g.adapter->GetDesc1(&g.desc), "GetDesc1 (WARP)");
+    if (!(g.desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+        throw std::runtime_error("la prueba RDNA 2 exige un adaptador por software");
+    }
+    Check(D3D12CreateDevice(g.adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g.device)),
+          "D3D12CreateDevice (WARP)");
+    CreateCommandObjects(g);
+}
+
+int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
+    Gpu g;
+    CreateRdna2WarpDevice(g);
+    CreateRootSignature(g);
+
+    constexpr UINT groups = 4;
+    constexpr uint32_t ldsGroupSize = 2 * kLogicalWave;
+    std::vector<uint32_t> input(groups * ldsGroupSize);
+    for (uint32_t i = 0; i < input.size(); ++i)
+        input[i] = 0xFFFFFF00u + i * 7u;
+    UploadInput(g, input);
+
+    const auto shaders = ExeDir() / "shaders";
+    const auto verify = [&](const char* file, const char* name, uint32_t groupSize,
+                            const auto& reference) {
+        const auto pso = CreatePso(g, ReadBinary(shaders / file), name);
+        const auto result = RunPass(g, pso.Get(), groups);
+        size_t failures = 0;
+        const uint32_t count = groups * groupSize;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t expected = reference(i);
+            const Record& got = result[i];
+            if (got.value != expected || got.lane != i % kLogicalWave ||
+                got.laneCount != kLogicalWave || got.waveId != kLogicalMarker) {
+                if (failures++ == 0) {
+                    std::fprintf(stderr, "%s: elemento %u, esperado %u, obtenido %u.\n",
+                                 name, i, expected, got.value);
+                }
+            }
+        }
+        std::printf("RDNA 2 gfx1030 -> DXIL en WARP (%s): %zu/%u valores correctos (%s)\n",
+                    name, count - failures, count, failures ? "FAIL" : "PASS");
+        return failures == 0;
+    };
+
+    // Oráculos independientes: no leen los bytes ni el shader generado.
+    const bool straight = verify("rdna2_readlane40.cso", "readlane40", kLogicalWave, [&](uint32_t i) {
+        return input[i] + input[i - i % kLogicalWave + 40];
+    });
+    const bool split = verify("rdna2_split_wave64.cso", "split_wave64", kLogicalWave, [&](uint32_t i) {
+        const uint32_t lane = i % kLogicalWave;
+        return input[i] + input[i - lane + (lane < 32 ? 40 : 8)];
+    });
+    const bool lds = verify("rdna2_lds_swap_wave64.cso", "lds_swap_wave64", ldsGroupSize, [&](uint32_t i) {
+        // La primera wave lee la segunda, y viceversa, dentro de cada grupo.
+        const uint32_t thread = i % ldsGroupSize;
+        return input[thread < kLogicalWave ? i + kLogicalWave : i - kLogicalWave];
+    });
+    CreateRootSignature(g, true);
+    const auto verifyBuffers = [&](const char* globalName, const auto& reference, UINT rounds = 0) {
+        const std::string globalFile = std::string("rdna2_") + globalName + ".cso";
+        const auto globalPso = CreatePso(g, ReadBinary(shaders / globalFile), globalName);
+        bool global = true;
+        for (const UINT count : {256u, 193u}) {
+            if (count != 193u && (mode == Rdna2Probe::UniformLoop || mode == Rdna2Probe::DivergentLoop))
+                continue;
+            const UINT dispatchGroups = (count + ldsGroupSize - 1) / ldsGroupSize;
+            const UINT padded = dispatchGroups * ldsGroupSize;
+            const auto result = RunBufferPass<uint32_t>(g, globalPso.Get(), dispatchGroups, padded, &count, rounds);
+            UINT valid = 0, guard = 0;
+            for (UINT i = 0; i < padded; ++i) {
+                const uint32_t expected = i >= count ? kProbeGuard : reference(i, count);
+                if (result[i] != expected && ((i < count && valid == i) || (i >= count && guard == i - count))) {
+                    std::fprintf(stderr, "%s (%u): elemento %u, esperado %u, obtenido %u.\n",
+                                 globalName, count, i, expected, result[i]);
+                }
+                if (i < count) valid += result[i] == expected;
+                else guard += result[i] == expected;
+            }
+            const bool ok = valid == count && guard == padded - count;
+            std::printf("RDNA 2 gfx1030 -> DXIL en WARP (%s): "
+                        "%u/%u valores, %u/%u guardias intactas (%s)\n",
+                        globalName, valid, count, guard, padded - count, ok ? "PASS" : "FAIL");
+            global &= ok;
+        }
+        return global;
+    };
+    bool global = false;
+    if (mode == Rdna2Probe::OpenCL) {
+        const bool parity = verifyBuffers("pointwise_parity", [&](UINT i, UINT) {
+            const uint32_t value = input[i];
+            return (value & 1u) ? value + 7u : value ^ 21u;
+        });
+        const bool threshold = verifyBuffers("pointwise_threshold", [&](UINT i, UINT) {
+            const uint32_t value = input[i];
+            return value < 64u ? value ^ 3u : value + 11u;
+        });
+        global = parity && threshold;
+    } else if (mode == Rdna2Probe::UniformLoop) {
+        global = true;
+        for (const UINT rounds : {0u, 1u, 4u, 16u, 31u}) {
+            std::printf("uniform_loop: %u vueltas solicitadas\n", rounds);
+            global &= verifyBuffers("uniform_loop", [&](UINT i, UINT) {
+                uint32_t value = input[i];
+                const UINT limit = rounds < 16u ? rounds : 16u;
+                for (UINT n = 0; n < limit; ++n) value = (value ^ 21u) + 7u;
+                return value;
+            }, rounds);
+        }
+    } else if (mode == Rdna2Probe::DivergentLoop) {
+        // Every full wave mixes distinct exit points. Element 192 is the
+        // only valid element in the last wave, and takes the zero-trip path.
+        constexpr UINT trips[] = {0u, 3u, 16u, 31u};
+        global = true;
+        for (const bool mixed : {true, false}) {
+            auto values = input;
+            for (size_t i = 0; i < values.size(); ++i)
+                values[i] = (values[i] & ~31u) | (mixed ? trips[i % 4] : 0u);
+            UploadInput(g, values);
+            std::printf("divergent_loop: %s\n", mixed ? "0, 3, 16 y 31 por lane" : "cero vueltas en todas las lanes");
+            global &= verifyBuffers("divergent_loop", [&](UINT i, UINT) {
+                uint32_t value = values[i];
+                const UINT limit = mixed ? (i % 4 >= 2 ? 16u : trips[i % 4]) : 0u;
+                for (UINT n = 0; n < limit; ++n) value = (value ^ 21u) + 7u;
+                return value ^ 13u;
+            });
+        }
+    } else if (mode == Rdna2Probe::FusedExchange) {
+        constexpr UINT trips[] = {0u, 3u, 16u, 31u};
+        auto values = input;
+        for (size_t i = 0; i < values.size(); ++i)
+            values[i] = (values[i] & ~31u) | trips[i % 4];
+        UploadInput(g, values);
+        global = verifyBuffers("fused_exchange", [&](UINT i, UINT count) {
+            const UINT lane = i % ldsGroupSize;
+            const UINT peer = lane < kLogicalWave ? i + kLogicalWave : i - kLogicalWave;
+            if (peer >= count) return 0u;
+            uint32_t value = values[peer];
+            const UINT limit = peer % 4 >= 2 ? 16u : trips[peer % 4];
+            for (UINT n = 0; n < limit; ++n) value = (value ^ 21u) + 7u;
+            return value ^ 13u;
+        });
+    } else {
+        const char* name = mode == Rdna2Probe::Hsaco ? "global_lds_hsaco" : "global_lds_wave64";
+        global = verifyBuffers(name, [&](UINT i, UINT count) {
+            const UINT lane = i % ldsGroupSize;
+            const UINT peer = lane < kLogicalWave ? i + kLogicalWave : i - kLogicalWave;
+            return peer < count ? input[peer] : 0u;
+        });
+    }
+    return straight && split && lds && global ? kExitPass : kExitLogicalFail;
+}
+
+void WriteDemoPpm(const fs::path& path, UINT width, UINT height,
+                  const std::vector<uint32_t>& packed) {
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file << "P6\n" << width << " " << height << "\n255\n";
+    std::vector<uint8_t> rgb(static_cast<size_t>(width) * height * 3);
+    for (size_t i = 0; i < rgb.size() / 3; ++i) {
+        rgb[i * 3] = static_cast<uint8_t>(packed[i]);
+        rgb[i * 3 + 1] = static_cast<uint8_t>(packed[i] >> 8);
+        rgb[i * 3 + 2] = static_cast<uint8_t>(packed[i] >> 16);
+    }
+    file.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    file.close();
+}
+
+int RunRdna2NightDemo(const fs::path& outputDir) {
+    Gpu g;
+    CreateRdna2WarpDevice(g);
+    CreateRootSignature(g, true);
+
+    constexpr UINT width = 320, height = 180, count = width * height;
+    constexpr UINT groupSize = 128;
+    constexpr UINT groups = (count + groupSize - 1) / groupSize + 1; // Guard group.
+    constexpr UINT padded = groups * groupSize;
+    UploadInput(g, std::vector<uint32_t>{0}); // Scene pass does not read t0.
+    const auto shaders = ExeDir() / "shaders";
+    const auto scene = CreatePso(g, ReadBinary(shaders / "rdna2_night_scene.cso"), "night_scene");
+    const auto before = RunBufferPass<uint32_t>(g, scene.Get(), groups, padded, &count, width);
+
+    UploadInput(g, before);
+    const auto grade = CreatePso(g, ReadBinary(shaders / "rdna2_night_grade.cso"), "night_grade");
+    const auto after = RunBufferPass<uint32_t>(g, grade.Get(), groups, padded, &count);
+    UINT correct = 0, changed = 0, guard = 0;
+    for (UINT i = 0; i < count; ++i) {
+        const uint32_t p = before[i];
+        const uint32_t red = (p & 255u) / 4u;
+        const uint32_t green = ((p / 256u) % 256u) / 2u;
+        const uint32_t blue = ((p / 65536u) % 256u) / 2u + 48u;
+        const uint32_t ref = 0xFF000000u + blue * 65536u + green * 256u + red;
+        correct += (p >> 24) == 255u && after[i] == ref;
+        changed += p != after[i];
+    }
+    for (UINT i = count; i < padded; ++i)
+        guard += before[i] == kProbeGuard && after[i] == kProbeGuard;
+    const bool ok = correct == count && guard == padded - count && changed > count / 2;
+    std::printf("Postprocesado nocturno RDNA 2 -> DXIL en WARP: %u/%u pixeles, "
+                "%u/%u guardias intactas, %u modificados (%s)\n",
+                correct, count, guard, padded - count, changed, ok ? "PASS" : "FAIL");
+    if (!ok) return kExitLogicalFail;
+
+    fs::create_directories(outputDir);
+    WriteDemoPpm(outputDir / "antes.ppm", width, height, before);
+    WriteDemoPpm(outputDir / "despues.ppm", width, height, after);
+    return kExitPass;
+}
+
 // ------------------------------------------------------------------- main
 
 int Run(int argc, char** argv) {
+    if ((argc == 2 || argc == 3) && std::strcmp(argv[1], "--rdna2-night-demo") == 0)
+        return RunRdna2NightDemo(argc == 3 ? fs::path(argv[2]) : fs::path("rdna2-night-demo"));
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-probe") == 0)
+        return RunRdna2Probe();
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-hsaco") == 0)
+        return RunRdna2Probe(Rdna2Probe::Hsaco);
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-opencl") == 0)
+        return RunRdna2Probe(Rdna2Probe::OpenCL);
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-loop") == 0)
+        return RunRdna2Probe(Rdna2Probe::UniformLoop);
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-divergent") == 0)
+        return RunRdna2Probe(Rdna2Probe::DivergentLoop);
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-exchange") == 0)
+        return RunRdna2Probe(Rdna2Probe::FusedExchange);
     int adapterIndex = -1;
     bool debug = false;
     bool bench = false;

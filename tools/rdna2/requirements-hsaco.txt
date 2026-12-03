@@ -1,0 +1,2 @@
+pyelftools==0.32
+msgpack==1.1.2

@@ -10,14 +10,195 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Install .hsaco parser dependencies
+        run: python -m pip install -r tools/rdna2/requirements-hsaco.txt
       - name: Build
         shell: cmd
-        run: build.bat
+        run: build.bat --rdna2-probe --hsaco
+      - name: Verify the translated SuperTuxKart motion blur DXIL on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --stk-motion stk-motion
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py stk-motion
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-stk-motion
+          path: stk-motion/*.png
+          if-no-files-found: error
+      - name: Verify the translated OpenMW water Fresnel on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --openmw-fresnel openmw-fresnel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py openmw-fresnel
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-openmw-fresnel
+          path: openmw-fresnel/*.png
+          if-no-files-found: error
+      - name: Verify the translated OpenMW ripple simulation on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --openmw-ripples openmw-ripples
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($n in 1,6,12) {
+            python tools/rdna2/export_night_demo.py "openmw-ripples/step-$n"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-openmw-ripples
+          path: openmw-ripples/step-*/comparativa.png
+          if-no-files-found: error
+      - name: Render the combined OpenMW pond on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --openmw-pond openmw-pond
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($n in 0..11) {
+            $folder = 'openmw-pond/frame-{0:00}' -f $n
+            python tools/rdna2/export_night_demo.py $folder
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-openmw-pond
+          path: openmw-pond/frame-*/*.png
+          if-no-files-found: error
+      - name: Verify the translated OpenMW compute ripple simulation on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --openmw-compute openmw-compute
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($n in 1,6,12) {
+            python tools/rdna2/export_night_demo.py "openmw-compute/step-$n"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-openmw-compute
+          path: openmw-compute/step-*/comparativa.png
+          if-no-files-found: error
+      - name: Render the OpenMW pond with translated compute waves on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --openmw-pond-compute openmw-pond-compute
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($n in 0..11) {
+            $folder = 'openmw-pond-compute/frame-{0:00}' -f $n
+            python tools/rdna2/export_night_demo.py $folder
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-openmw-pond-compute
+          path: openmw-pond-compute/frame-*/*.png
+          if-no-files-found: error
+      - name: Translate synthetic RDNA 2 and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-probe
+      - name: Translate linked AMDHSA code object and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-hsaco
+      - name: Translate compiled OpenCL kernels and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-opencl
+      - name: Translate compiled uniform loop and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-loop
+      - name: Translate compiled divergent loop and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-divergent
+      - name: Translate compiled loop with LDS exchange and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-exchange
+      - name: Render night demo with translated shader on WARP
+        run: |
+          build/bin/wave64_prefix_test.exe --rdna2-night-demo night-demo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py night-demo
+      - name: Verify the zero-round-trip texture demo on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe night-textures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py night-textures --match-buffer night-demo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($image in @('antes.png', 'despues.png', 'comparativa.png')) {
+            if ((Get-FileHash "night-demo/$image").Hash -ne (Get-FileHash "night-textures/$image").Hash) {
+              throw "Texture and buffer exports differ: $image"
+            }
+          }
+      - name: Rasterize the 3D scrapyard and verify the translated night pass on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --3d night-3d
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py night-3d
+      - name: Verify native RDNA 2 image translation on the 3D scene in WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --3d-native-image night-native-image
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py night-native-image
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($image in @('antes.png', 'despues.png', 'comparativa.png')) {
+            if ((Get-FileHash "night-3d/$image").Hash -ne (Get-FileHash "night-native-image/$image").Hash) {
+              throw "Native image and retargeted buffer exports differ: $image"
+            }
+          }
+      - name: Verify the translated moving outline and texture corners in WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --3d-moving-outline motion-edges
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($frame in 0..7) {
+            python tools/rdna2/export_night_demo.py "motion-edges/frame-$frame"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Verify the translated upstream LuxCore exposure shader in WARP
+        run: build/bin/rdna2_night_textures.exe --luxcore-linear
+      - name: Verify the translated upstream LuxCore Gaussian passes in WARP
+        run: build/bin/rdna2_night_textures.exe --luxcore-blur
+      - name: Verify the translated AMD PAL vertex and pixel stages on two cameras in WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --3d-translated-graphics translated-graphics
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($camera in 1..2) {
+            python tools/rdna2/export_night_demo.py "translated-graphics/camara-$camera"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Verify vkQuake RADV fragment fog on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --vkquake-fog quake-fog
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py quake-fog
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-vkquake-fog
+          path: quake-fog/*.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-translated-graphics
+          path: translated-graphics/camara-*/comparativa.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-moving-outline
+          path: motion-edges/frame-*/comparativa.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-night-native-image
+          path: night-native-image/*.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-night-3d
+          path: night-3d/*.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-night-textures
+          path: night-textures/*.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-night-demo
+          path: night-demo/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: wave64-prefix-test
           path: |
             build/bin/wave64_prefix_test.exe
+            build/bin/rdna2_night_textures.exe
             build/bin/shaders
           if-no-files-found: error
       - name: 32 wave tests
