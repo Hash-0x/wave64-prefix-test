@@ -24,3 +24,22 @@ The check compares 12 RGB+alpha outputs at 320×180 against the independent
 reference path. It also checks that disabling the ripple normals changes
 visible water pixels only after the impact. In each output frame, `antes.ppm`
 is the no-ripple control and `despues.ppm` is the translated path.
+
+## Compute route
+
+```bat
+build\bin\rdna2_night_textures.exe --openmw-pond-compute openmw-pond-compute
+```
+
+This route uses the [lifted core compute waves](../openmw-compute/README.md)
+instead of the compatibility fragment pass. On a single D3D12 command list,
+the translated impact pass writes an RGBA16F render target, the compute pass
+reads it as an SRV and writes the next state via an RGBA16F UAV, and the pond
+fragment reads that next state as an SRV. The graphics and compute root
+signatures are separate. State transitions make writes visible to the next
+stage. Readback copies are for diagnostic comparison, not inputs to any pass.
+
+The independent reference uses the same core compute stencil (integral
+two-texel offsets and zero extension). The old compatibility route samples at
+1.5 texels with linear filtering and clamp addressing, so no equivalence
+between the two algorithms is claimed. Both routes remain in the workflow.

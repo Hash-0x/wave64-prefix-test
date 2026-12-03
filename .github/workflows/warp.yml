@@ -75,6 +75,20 @@ jobs:
           name: rdna2-openmw-compute
           path: openmw-compute/step-*/comparativa.png
           if-no-files-found: error
+      - name: Render the OpenMW pond with translated compute waves on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --openmw-pond-compute openmw-pond-compute
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($n in 0..11) {
+            $folder = 'openmw-pond-compute/frame-{0:00}' -f $n
+            python tools/rdna2/export_night_demo.py $folder
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-openmw-pond-compute
+          path: openmw-pond-compute/frame-*/*.png
+          if-no-files-found: error
       - name: Translate synthetic RDNA 2 and verify on WARP
         run: build/bin/wave64_prefix_test.exe --rdna2-probe
       - name: Translate linked AMDHSA code object and verify on WARP
