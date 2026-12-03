@@ -68,11 +68,11 @@ struct Mesh {
         Solid(p, rgb);
     }
 
-    void CylinderX(Vec3 c, float radius, float halfWidth, uint32_t side, uint32_t cap) {
+    void CylinderX(Vec3 c, float radius, float halfWidth, uint32_t side, uint32_t cap, float spin = 0.0f) {
         constexpr int edges = 14;
         for (int i = 0; i < edges; ++i) {
-            const float a = float(i) * (6.2831853f / edges);
-            const float b = float(i + 1) * (6.2831853f / edges);
+            const float a = spin + float(i) * (6.2831853f / edges);
+            const float b = spin + float(i + 1) * (6.2831853f / edges);
             const Vec3 u{0, std::cos(a) * radius, std::sin(a) * radius};
             const Vec3 v{0, std::cos(b) * radius, std::sin(b) * radius};
             const Vec3 l = c + Vec3{-halfWidth, 0, 0}, r = c + Vec3{halfWidth, 0, 0};
@@ -93,7 +93,7 @@ struct Mesh {
     }
 };
 
-Mesh MakeScrapyard() {
+Mesh MakeScrapyard(float travel = 0.0f) {
     Mesh m;
     const auto plane = [&](float x0, float z0, float x1, float z1, float y, uint32_t color) {
         m.Quad({x0,y,z0},{x0,y,z1},{x1,y,z1},{x1,y,z0},color);
@@ -117,10 +117,10 @@ Mesh MakeScrapyard() {
     }
 
     // Buggy: a sloped bonnet, tubular cage, side panels, wheels and exposed frame.
-    const Vec3 buggy{-2.15f, 0, -2.35f};
+    const Vec3 buggy{-2.15f, 0, -2.35f + travel};
     const auto b = [&](Vec3 a, Vec3 d, uint32_t c) { m.Box(a+buggy,d+buggy,c); };
     const auto strut = [&](Vec3 a, Vec3 d, uint32_t c) { m.Beam(a+buggy,d+buggy,0.055f,c); };
-    plane(-3.56f,-4.23f,-0.72f,-0.42f,0.013f,0x70464c);
+    plane(-3.56f,-4.23f+travel,-0.72f,-0.42f+travel,0.013f,0x70464c);
     b({-.96f,.37f,-1.50f},{.96f,.66f,1.56f},0x493a48);
     m.Wedge(Vec3{-.88f,.58f,-1.64f}+buggy, Vec3{.88f,.83f,-.41f}+buggy,1.10f,0xdc6156);
     b({-.93f,.59f,-.49f},{.93f,.98f,.90f},0xcd6157);
@@ -146,7 +146,7 @@ Mesh MakeScrapyard() {
     b({.57f,1.12f,.86f},{.73f,1.54f,.98f},0x775761);
     for (const float x : {-1.01f,1.01f}) for (const float z : {-1.12f,1.08f}) {
         const Vec3 center = buggy + Vec3{x,.43f,z};
-        m.CylinderX(center,.42f,.20f,0x363244,0x41384c);
+        m.CylinderX(center,.42f,.20f,0x363244,0x41384c,travel / .42f);
         const Vec3 hub = center + Vec3{x > 0 ? .204f : -.204f,0,0};
         m.CylinderX(hub,.218f,.019f,0x9c6e6c,0xb58a7f);
         m.CylinderX(hub+Vec3{x > 0 ? .021f : -.021f,0,0},.081f,.012f,0x514254,0x765e6b);

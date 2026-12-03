@@ -246,11 +246,11 @@ def translate(blob, group_size=WAVE_SIZE, *, global_buffers=False):
 
 
 def translate_hsaco(blob, name, *, texture2d=False):
-    code, offsets, lds_size, compiled, image2d = read_kernel(blob, name)
-    if image2d:
+    code, offsets, lds_size, compiled, image_vgprs = read_kernel(blob, name)
+    if image_vgprs is not None:
         if texture2d:
             raise ValueError("native image kernels do not use --texture2d retargeting")
-        return translate_image2d(code, offsets)
+        return translate_image2d(code, offsets, image_vgprs)
     if compiled:
         return translate_pointwise(code, offsets, exchange=lds_size == 512, texture2d=texture2d)
     if texture2d:

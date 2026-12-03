@@ -306,6 +306,34 @@ dispatch del filtro incluye un grupo extra en cada eje para ejercitar
 ambas comprobaciones de límites. El artefacto se llama
 `rdna2-night-native-image`.
 
+## Contorno espacial con el buggy en movimiento
+
+`motion_edges.hsaco` se enlaza desde ensamblador gfx1030 y usa cinco
+`image_load`: el píxel central y cuatro vecinos. El lector comprueba los
+límites rectangulares, ambos descriptores, los cuatro clamps de las
+coordenadas y la espera anterior a la aritmética. El efecto usa el canal
+verde como aproximación al brillo y resalta un gradiente de 28 o más.
+Usa un buffer de profundidad para la escena, pero el filtro no lee
+profundidad ni historial: recalcula los bordes en cada fotograma.
+
+```sh
+llvm-mc -triple amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize64 -filetype=obj tools/rdna2/motion_edges.s -o motion_edges.o
+ld.lld -shared motion_edges.o -o motion_edges.hsaco
+python tools/rdna2/translate.py --kernel motion_edges motion_edges.hsaco motion_edges.hlsl
+python tools/rdna2/test_motion_edges.py
+```
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe --3d-moving-outline motion-edges
+```
+
+Se valida primero una textura 5×4, con un borde plano no nulo para detectar
+lecturas incorrectas en las esquinas. Después se comparan con la CPU los
+640×360 píxeles de cada uno de ocho fotogramas en WARP. Se exige que cambien
+tanto la escena como la máscara de contorno entre posiciones consecutivas.
+El artefacto `rdna2-moving-outline` contiene las ocho comparativas.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

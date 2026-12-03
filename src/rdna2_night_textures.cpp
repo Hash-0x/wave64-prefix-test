@@ -3,6 +3,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -141,23 +143,82 @@ void Render(Gpu& g, const fs::path& output, UINT width, UINT height, bool threeD
     WritePpm(output / "antes.ppm", width, height, frames.before);
     WritePpm(output / "despues.ppm", width, height, frames.after);
 }
+constexpr uint32_t kOutlineColor = 0xffecd75au;
+
+size_t VerifyOutline(const NightFrames& frames, UINT width, UINT height) {
+    const auto green = [&](UINT x, UINT y) {
+        return static_cast<int>((frames.before[static_cast<size_t>(y) * width + x] / 256u) % 256u);
+    };
+    size_t matches = 0, edges = 0;
+    for (UINT y = 0; y < height; ++y) {
+        for (UINT x = 0; x < width; ++x) {
+            const size_t i = static_cast<size_t>(y) * width + x;
+            const int dx = std::abs(green(x == 0 ? 0 : x - 1, y) - green(std::min(x + 1, width - 1), y));
+            const int dy = std::abs(green(x, y == 0 ? 0 : y - 1) - green(x, std::min(y + 1, height - 1)));
+            const bool edge = dx >= 28 || dy >= 28;
+            const uint32_t ref = edge ? kOutlineColor : frames.before[i];
+            matches += (frames.before[i] >> 24) == 255u && frames.after[i] == ref;
+            edges += edge;
+        }
+    }
+    if (matches != frames.before.size() || edges == 0 || edges == frames.before.size())
+        throw std::runtime_error("outline verification failed or the scene lacks both edge and flat pixels");
+    return edges;
+}
+
+void RenderMotion(Gpu& g, const fs::path& output) {
+    const auto corner = RenderNightTextures(g, 5, 4, false, false, true);
+    VerifyOutline(corner, 5, 4);
+    for (const size_t index : {0u, 4u, 15u, 19u})
+        if (corner.after[index] != corner.before[index])
+            throw std::runtime_error("flat corner generated a false edge");
+    std::printf("WARP esquinas: 20/20 pixeles, cuatro esquinas intactas\n");
+
+    constexpr UINT width = 640, height = 360;
+    constexpr int frames = 8;
+    NightFrames prior;
+    for (int frame = 0; frame < frames; ++frame) {
+        auto result = RenderNightTextures(g, width, height, true, false, true, -.8f + float(frame) * .55f);
+        const size_t edges = VerifyOutline(result, width, height);
+        if (frame > 0) {
+            size_t changedScene = 0, changedOutline = 0;
+            for (size_t i = 0; i < result.before.size(); ++i) {
+                changedScene += result.before[i] != prior.before[i];
+                changedOutline += (result.after[i] == kOutlineColor) != (prior.after[i] == kOutlineColor);
+            }
+            if (changedScene < 300 || changedOutline < 50)
+                throw std::runtime_error("buggy or contours did not move between frames");
+        }
+        const auto dir = output / ("frame-" + std::to_string(frame));
+        fs::create_directories(dir);
+        WritePpm(dir / "antes.ppm", width, height, result.before);
+        WritePpm(dir / "despues.ppm", width, height, result.after);
+        std::printf("WARP cuadro %d: %u/%u pixeles, %zu de contorno\n",
+                    frame, width * height, width * height, edges);
+        prior = std::move(result);
+    }
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    const bool motion = argc > 1 && std::wcscmp(argv[1], L"--3d-moving-outline") == 0;
     const bool nativeImage = argc > 1 && std::wcscmp(argv[1], L"--3d-native-image") == 0;
     const bool threeD = nativeImage || (argc > 1 && std::wcscmp(argv[1], L"--3d") == 0);
-    const int first = threeD ? 2 : 1;
+    const int first = threeD || motion ? 2 : 1;
     if (argc > first + 1) {
-        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image] [carpeta]\n");
+        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image | --3d-moving-outline] [carpeta]\n");
         return 2;
     }
     const fs::path output = argc > first ? fs::path(argv[first]) :
-                            fs::path(nativeImage ? L"rdna2-native-image" :
+                            fs::path(motion ? L"rdna2-moving-outline" :
+                                     nativeImage ? L"rdna2-native-image" :
                                      (threeD ? L"rdna2-night-3d" : L"rdna2-night-textures"));
     try {
         Gpu g;
         InitWarp(g);
-        if (threeD) {
+        if (motion) {
+            RenderMotion(g, output);
+        } else if (threeD) {
             Render(g, output, 640, 360, true, nativeImage);
         } else {
             Render(g, output, 320, 180);

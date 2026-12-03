@@ -33,7 +33,7 @@ void CreateNightTextureSignature(Gpu& g) {
 }
 
 NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = false,
-                               bool nativeImage = false) {
+                               bool nativeImage = false, bool outline = false, float travel = 0.0f) {
     if (!width || !height || width > 4096 || height > 4096)
         throw std::invalid_argument("invalid demo texture dimensions");
 
@@ -50,9 +50,12 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = f
     CreateNightTextureSignature(g);
     const auto shaders = ExeDir() / "shaders";
     ComPtr<ID3D12PipelineState> scenePso;
-    if (!threeD)
-        scenePso = CreatePso(g, ReadBinary(shaders / "rdna2_night_scene_texture.cso"), "night_scene_texture");
-    const char* grade = nativeImage ? "rdna2_night_grade_image.cso" : "rdna2_night_grade_texture.cso";
+    if (!threeD) {
+        const char* sceneShader = outline ? "rdna2_edge_fixture.cso" : "rdna2_night_scene_texture.cso";
+        scenePso = CreatePso(g, ReadBinary(shaders / sceneShader), sceneShader);
+    }
+    const char* grade = outline ? "rdna2_motion_edges.cso" :
+                        (nativeImage ? "rdna2_night_grade_image.cso" : "rdna2_night_grade_texture.cso");
     const auto gradePso = CreatePso(g, ReadBinary(shaders / grade), grade);
 
     D3D12_RESOURCE_DESC texDesc{};
@@ -81,7 +84,7 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = f
     const auto scene = makeTexture(threeD ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, sceneState);
     const auto filtered = makeTexture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ScrapyardRaster raster;
-    if (threeD) raster.Init(g, scene.Get(), width, height);
+    if (threeD) raster.Init(g, scene.Get(), width, height, travel);
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -158,7 +161,7 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = f
     g.list->SetPipelineState(gradePso.Get());
     g.list->SetComputeRootDescriptorTable(0, gpu(2));
     g.list->SetComputeRootDescriptorTable(1, gpu(3));
-    const UINT extra = nativeImage ? 1u : 0u; // Exercise both out-of-range axes.
+    const UINT extra = nativeImage || outline ? 1u : 0u; // Exercise both out-of-range axes.
     g.list->Dispatch(groupsX + extra, groupsY + extra, 1);
     transition(scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
     transition(filtered.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);

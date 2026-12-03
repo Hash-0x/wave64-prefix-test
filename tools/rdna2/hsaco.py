@@ -171,7 +171,7 @@ def read_kernel(blob, name):
         if not isinstance(kernel.get(".symbol"), str):
             raise ValueError("kernel descriptor symbol is missing")
         descriptor_addr, descriptor = get_symbol(kernel[".symbol"], "STT_OBJECT", ".rodata", 64)
-        code_addr, code = get_symbol(name, "STT_FUNC", ".text", 256)
+        code_addr, code = get_symbol(name, "STT_FUNC", ".text", 512 if image2d else 256)
         if len(descriptor) != 64 or descriptor_addr % 64 or code_addr % 256:
             raise ValueError("invalid kernel descriptor or entry alignment")
         lds, scratch, kernarg = struct.unpack_from("<III", descriptor)
@@ -181,10 +181,14 @@ def read_kernel(blob, name):
         # kernarg. It has no scratch instructions and never reads those SGPRs
         # until they are overwritten. Both profiles have group/local ID X only.
         expected_rsrc2, expected_properties = (0x984, 8) if image2d else ((0x8C, 9) if compiled else (0x84, 8))
+        image_vgprs = kernel.get(".vgpr_count") if image2d else None
+        if image2d and (type(image_vgprs) is not int or image_vgprs not in (6, 12)):
+            raise ValueError("unsupported native image VGPR allocation")
         if ((lds, scratch, kernarg) != (lds_size, 0, size) or rsrc2 != expected_rsrc2
-                or properties != expected_properties or (image2d and rsrc1 & 0x3f != 1)
+                or properties != expected_properties
+                or (image2d and rsrc1 & 0x3f != (image_vgprs - 1) // 4)
                 or descriptor_addr + entry != code_addr):
             raise ValueError("kernel descriptor disagrees with the supported entry ABI")
-        return code, offsets, lds_size, compiled, image2d
+        return code, offsets, lds_size, compiled, image_vgprs
     except (ELFError, struct.error, TypeError, IndexError, KeyError) as exc:
         raise ValueError("malformed AMDHSA code object") from exc

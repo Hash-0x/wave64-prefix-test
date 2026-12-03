@@ -59,6 +59,19 @@ jobs:
               throw "Native image and retargeted buffer exports differ: $image"
             }
           }
+      - name: Verify the translated moving outline and texture corners in WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --3d-moving-outline motion-edges
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($frame in 0..7) {
+            python tools/rdna2/export_night_demo.py "motion-edges/frame-$frame"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-moving-outline
+          path: motion-edges/frame-*/comparativa.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: rdna2-night-native-image

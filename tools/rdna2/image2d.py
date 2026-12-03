@@ -2,8 +2,8 @@
 import struct
 
 
-def translate_image2d(blob, arguments):
-    if not blob or len(blob) % 4 or len(blob) > 256:
+def translate_image2d(blob, arguments, vgprs=6):
+    if not blob or len(blob) % 4 or len(blob) > 512:
         raise ValueError("invalid native image kernel size")
     words = struct.unpack(f"<{len(blob) // 4}I", blob)
     pc = 0
@@ -38,7 +38,7 @@ def translate_image2d(blob, arguments):
     exact(0x04010802, "X = group ID x * 16 + local ID x")
     y = take("v_lshl_or_b32 for Y", 0xFFFFFF00, 0xD76F0000) & 255
     exact(0x04050603, "Y = group ID y * 8 + local ID y")
-    if x < 2 or y >= 6 or y != x + 1:
+    if x < 2 or y >= vgprs or y != x + 1:
         fail("expected a consecutive X/Y pair preserving the entry local IDs")
     exact(0xBF8CC07F, "s_waitcnt lgkmcnt(0) before dereferencing image handles")
 
@@ -64,21 +64,61 @@ def translate_image2d(blob, arguments):
     if pc + skip != len(words) - 1 or words[-1] != 0xBF810000:
         fail("out-of-range lanes must skip directly to s_endpgm")
 
-    def access(bits, role):
+    def access(bits, role, coords=x):
         take(f"{'image_load' if role == 'read_only' else 'image_store'} dim:2D dmask:0x1 unorm",
              0xFFFFFFFF, bits)
         operands = take("image address, data and descriptor")
         address = operands & 255
         data = (operands >> 8) & 255
         descriptor = ((operands >> 16) & 31) * 4
-        if operands >> 21 or address != x or descriptors.get(descriptor) != role or data >= 6 or data in (x, y):
+        if operands >> 21 or address != coords or descriptors.get(descriptor) != role or data >= vgprs or data in (x, y):
             fail("image coordinates or descriptor role do not match the verified ABI")
         return data
 
     loaded = access(0xF0001108, "read_only")
-    exact(0xBF8C3F70, "s_waitcnt vmcnt(0) before using the image result")
     regs = {loaded: "sample_value"}
     code = ["        uint sample_value = input_texture.Load(int3(pixel, 0));"]
+
+    def read_neighbours():
+        # This bounded stencil has four loads using one scratch XY pair.
+        # Decode and prove each clamp before emitting that texture load.
+        if vgprs < 12 or {x, y, loaded} & {4, 5}:
+            fail("stencil needs two scratch coordinates and four independent samples")
+
+        def vop2(base, dst, first, second, name):
+            exact(base | (dst << 17) | (second << 9) | first, name)
+
+        def copy(dst, src):
+            exact(0x7E000200 | (dst << 17) | (256 + src), "copy the unchanged coordinate")
+
+        def neighbour(name, coords):
+            dst = access(0xF0001108, "read_only", 4)
+            if dst in regs or dst in (4, 5):
+                fail("neighbour loads must not alias each other or the coordinates")
+            regs[dst] = name
+            code.append(f"        uint {name} = input_texture.Load(int3({coords}, 0));")
+
+        vop2(0x4A000000, 4, 193, x, "left coordinate x - 1")
+        vop2(0x24000000, 4, 128, 4, "clamp left to zero")
+        copy(5, y)
+        neighbour("left_sample", "max(int(pixel.x) - 1, 0), int(pixel.y)")
+        exact(0x80888108, "right bound width - 1")
+        vop2(0x4A000000, 4, 129, x, "right coordinate x + 1")
+        vop2(0x26000000, 4, 8, 4, "clamp right to width - 1")
+        neighbour("right_sample", "int(min(pixel.x + 1u, width - 1u)), int(pixel.y)")
+        copy(4, x)
+        vop2(0x4A000000, 5, 193, y, "upper coordinate y - 1")
+        vop2(0x24000000, 5, 128, 5, "clamp above to zero")
+        neighbour("above_sample", "int(pixel.x), max(int(pixel.y) - 1, 0)")
+        exact(0x80898109, "lower bound height - 1")
+        vop2(0x4A000000, 5, 129, y, "lower coordinate y + 1")
+        vop2(0x26000000, 5, 9, 5, "clamp below to height - 1")
+        neighbour("below_sample", "int(pixel.x), int(min(pixel.y + 1u, height - 1u))")
+
+    if vgprs == 12:
+        read_neighbours()
+    exact(0xBF8C3F70, "s_waitcnt vmcnt(0) before using the image result")
+    condition = None
 
     def val(field, literal=None):
         if 128 <= field <= 192:
@@ -92,7 +132,18 @@ def translate_image2d(blob, arguments):
     while pc < len(words) and words[pc] != 0xF0201108:
         op = take("pixel arithmetic or image_store")
         kind = op & 0xFE000000
-        if kind in (0x2C000000, 0x36000000, 0x4A000000):
+        if op & 0xFFFE0000 == 0x7D880000:  # v_cmp_gt_u32_e32 -> VCC
+            a, b = val(op & 511), val(256 + ((op >> 9) & 255))
+            condition = f"cmp_{pc}"
+            code.append(f"        bool {condition} = {a} > {b};")
+            continue
+        if op & 0xFE01FE00 == 0x7E000200:  # v_mov_b32_e32
+            field = op & 511
+            literal = take("full-width literal") if field == 255 else None
+            dst = (op >> 17) & 255
+            expr = val(field, literal)
+        elif kind in (0x2C000000, 0x36000000, 0x4A000000, 0x4C000000,
+                       0x26000000, 0x28000000, 0x02000000):
             field = op & 511
             literal = take("full-width literal") if field == 255 else None
             a, b = val(field, literal), val(256 + ((op >> 9) & 255))
@@ -101,8 +152,16 @@ def translate_image2d(blob, arguments):
                 expr = f"{b} >> ({a} & 31u)"
             elif kind == 0x36000000:
                 expr = f"{a} & {b}"
-            else:
+            elif kind == 0x4A000000:
                 expr = f"{a} + {b}"
+            elif kind == 0x4C000000:
+                expr = f"{a} - {b}"
+            elif kind in (0x26000000, 0x28000000):
+                expr = f"{'min' if kind == 0x26000000 else 'max'}({a}, {b})"
+            else:
+                if condition is None:
+                    fail("v_cndmask has no proven VCC value")
+                expr = f"{condition} ? {b} : {a}"
         elif (op & 0xFFFFFF00) in (0xD5480000, 0xD7710000, 0xD7720000):
             ext = take("three arithmetic operands", 0xF8000000, 0)
             fields = (ext & 511, (ext >> 9) & 511, (ext >> 18) & 511)
@@ -122,7 +181,7 @@ def translate_image2d(blob, arguments):
                 expr = f"{a} | {b} | {c}"
         else:
             fail(f"unsupported pixel instruction 0x{op:08x}")
-        if dst >= 6 or dst in (x, y):
+        if dst >= vgprs or dst in (x, y):
             fail("arithmetic may not clobber the coordinates or leave the supported VGPR range")
         regs[dst] = f"t{pc}"
         code.append(f"        uint t{pc} = {expr};")

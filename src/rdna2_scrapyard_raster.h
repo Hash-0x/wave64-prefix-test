@@ -19,7 +19,7 @@ struct ScrapyardRaster {
         return result;
     }
 
-    void Init(Gpu& g, ID3D12Resource* target, UINT width, UINT height) {
+    void Init(Gpu& g, ID3D12Resource* target, UINT width, UINT height, float travel = 0.0f) {
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         param.Constants = {0, 0, 2};
@@ -98,7 +98,7 @@ struct ScrapyardRaster {
                   D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear, IID_PPV_ARGS(&depth)), "CreateDepthTexture (3D)");
         g.device->CreateDepthStencilView(depth.Get(), nullptr, dsvHeap->GetCPUDescriptorHandleForHeapStart());
 
-        const auto data = MakeScrapyard();
+        const auto data = MakeScrapyard(travel);
         vertexCount = static_cast<UINT>(data.vertices.size());
         const UINT bytes = vertexCount * static_cast<UINT>(sizeof(MeshVertex));
         heap.Type = D3D12_HEAP_TYPE_UPLOAD;
