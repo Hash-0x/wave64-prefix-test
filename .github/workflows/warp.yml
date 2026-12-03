@@ -43,6 +43,16 @@ jobs:
               throw "Texture and buffer exports differ: $image"
             }
           }
+      - name: Rasterize the 3D scrapyard and verify the translated night pass on WARP
+        run: |
+          build/bin/rdna2_night_textures.exe --3d night-3d
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/rdna2/export_night_demo.py night-3d
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdna2-night-3d
+          path: night-3d/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: rdna2-night-textures

@@ -2,6 +2,7 @@
 
 // Included by main.cpp after the shared D3D12 standalone harness and NightFrames.
 constexpr DXGI_FORMAT kNightTextureFormat = DXGI_FORMAT_R32_UINT;
+#include "rdna2_scrapyard_raster.h"
 
 void CreateNightTextureSignature(Gpu& g) {
     D3D12_DESCRIPTOR_RANGE ranges[2]{};
@@ -31,7 +32,7 @@ void CreateNightTextureSignature(Gpu& g) {
           "CreateRootSignature (night textures)");
 }
 
-NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height) {
+NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = false) {
     if (!width || !height || width > 4096 || height > 4096)
         throw std::invalid_argument("invalid demo texture dimensions");
 
@@ -40,13 +41,16 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height) {
     Check(g.device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)),
           "CheckFeatureSupport (R32_UINT)");
     const auto needed = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_LOAD |
-                        D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
+                        D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW |
+                        (threeD ? D3D12_FORMAT_SUPPORT1_RENDER_TARGET : 0);
     if ((support.Support1 & needed) != needed || !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))
         throw std::runtime_error("WARP no admite el uso SRV/UAV de R32_UINT para esta demo");
 
     CreateNightTextureSignature(g);
     const auto shaders = ExeDir() / "shaders";
-    const auto scenePso = CreatePso(g, ReadBinary(shaders / "rdna2_night_scene_texture.cso"), "night_scene_texture");
+    ComPtr<ID3D12PipelineState> scenePso;
+    if (!threeD)
+        scenePso = CreatePso(g, ReadBinary(shaders / "rdna2_night_scene_texture.cso"), "night_scene_texture");
     const auto gradePso = CreatePso(g, ReadBinary(shaders / "rdna2_night_grade_texture.cso"), "night_grade_texture");
 
     D3D12_RESOURCE_DESC texDesc{};
@@ -62,15 +66,20 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height) {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     heap.CreationNodeMask = heap.VisibleNodeMask = 1;
-    const auto makeTexture = [&]() {
+    const auto makeTexture = [&](D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state) {
+        auto actual = texDesc;
+        actual.Flags = flags;
         ComPtr<ID3D12Resource> r;
-        Check(g.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texDesc,
-                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&r)),
+        Check(g.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &actual,
+                  state, nullptr, IID_PPV_ARGS(&r)),
               "CreateCommittedResource (night texture)");
         return r;
     };
-    const auto scene = makeTexture();
-    const auto filtered = makeTexture();
+    const auto sceneState = threeD ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    const auto scene = makeTexture(threeD ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, sceneState);
+    const auto filtered = makeTexture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ScrapyardRaster raster;
+    if (threeD) raster.Init(g, scene.Get(), width, height);
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -98,7 +107,7 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height) {
     uav.Format = kNightTextureFormat;
     uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     g.device->CreateShaderResourceView(nullptr, &srv, cpu(0));
-    g.device->CreateUnorderedAccessView(scene.Get(), nullptr, &uav, cpu(1));
+    if (!threeD) g.device->CreateUnorderedAccessView(scene.Get(), nullptr, &uav, cpu(1));
     g.device->CreateShaderResourceView(scene.Get(), &srv, cpu(2));
     g.device->CreateUnorderedAccessView(filtered.Get(), nullptr, &uav, cpu(3));
 
@@ -133,12 +142,16 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height) {
     };
     const UINT groupsX = (width + 15) / 16, groupsY = (height + 7) / 8;
 
-    // Both passes and both readback copies are submitted together. Only the
-    // UAV-to-SRV transition separates the scene and filter dispatches.
-    g.list->SetComputeRootDescriptorTable(0, gpu(0));
-    g.list->SetComputeRootDescriptorTable(1, gpu(1));
-    g.list->Dispatch(groupsX, groupsY, 1);
-    transition(scene.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    // Both passes and both readback copies are submitted together. The
+    // render-target/UAV-to-SRV transition separates the scene and filter.
+    if (threeD) {
+        raster.Draw(g, width, height);
+    } else {
+        g.list->SetComputeRootDescriptorTable(0, gpu(0));
+        g.list->SetComputeRootDescriptorTable(1, gpu(1));
+        g.list->Dispatch(groupsX, groupsY, 1);
+    }
+    transition(scene.Get(), sceneState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
     g.list->SetPipelineState(gradePso.Get());
     g.list->SetComputeRootDescriptorTable(0, gpu(2));

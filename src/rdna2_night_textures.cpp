@@ -3,7 +3,10 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <climits>
+#include <cmath>
 #include <cstdint>
+#include <cwchar>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -119,8 +122,8 @@ void WritePpm(const fs::path& path, UINT width, UINT height, const std::vector<u
     out.close();
 }
 
-void Render(Gpu& g, const fs::path& output, UINT width, UINT height) {
-    const auto frames = RenderNightTextures(g, width, height);
+void Render(Gpu& g, const fs::path& output, UINT width, UINT height, bool threeD = false) {
+    const auto frames = RenderNightTextures(g, width, height, threeD);
     size_t matches = 0;
     for (size_t i = 0; i < frames.before.size(); ++i) {
         const uint32_t p = frames.before[i];
@@ -140,16 +143,23 @@ void Render(Gpu& g, const fs::path& output, UINT width, UINT height) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc > 2) {
-        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [carpeta]\n");
+    const bool threeD = argc > 1 && std::wcscmp(argv[1], L"--3d") == 0;
+    const int first = threeD ? 2 : 1;
+    if (argc > first + 1) {
+        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d] [carpeta]\n");
         return 2;
     }
-    const fs::path output = argc == 2 ? fs::path(argv[1]) : fs::path("rdna2-night-textures");
+    const fs::path output = argc > first ? fs::path(argv[first]) :
+                            fs::path(threeD ? L"rdna2-night-3d" : L"rdna2-night-textures");
     try {
         Gpu g;
         InitWarp(g);
-        Render(g, output, 320, 180);
-        Render(g, output / "borde", 319, 179);
+        if (threeD) {
+            Render(g, output, 640, 360, true);
+        } else {
+            Render(g, output, 320, 180);
+            Render(g, output / "borde", 319, 179);
+        }
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "ERROR: %s\n", e.what());

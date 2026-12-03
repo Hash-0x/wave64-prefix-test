@@ -112,6 +112,10 @@ if /I "%~1"=="--rdna2-probe" (
         python -B "%SRC%\tools\rdna2\translate.py" --kernel night_grade --texture2d "%SRC%\tools\rdna2\night_grade.hsaco" "%OUT%\rdna2_night_grade_texture.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_grade_texture.cso" "%OUT%\rdna2_night_grade_texture.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -D RDNA2_TEXTURE_TARGET=1 -Fo "%OUT%\shaders\rdna2_night_scene_texture.cso" "%SRC%\shaders\rdna2_night_scene.hlsl" || exit /b 1
+        dxc -T vs_6_0 -E mesh_vs -HV 2021 -Fo "%OUT%\shaders\rdna2_3d_mesh_vs.cso" "%SRC%\shaders\rdna2_scrapyard_3d.hlsl" || exit /b 1
+        dxc -T ps_6_0 -E mesh_ps -HV 2021 -Fo "%OUT%\shaders\rdna2_3d_mesh_ps.cso" "%SRC%\shaders\rdna2_scrapyard_3d.hlsl" || exit /b 1
+        dxc -T vs_6_0 -E sky_vs -HV 2021 -Fo "%OUT%\shaders\rdna2_3d_sky_vs.cso" "%SRC%\shaders\rdna2_scrapyard_3d.hlsl" || exit /b 1
+        dxc -T ps_6_0 -E sky_ps -HV 2021 -Fo "%OUT%\shaders\rdna2_3d_sky_ps.cso" "%SRC%\shaders\rdna2_scrapyard_3d.hlsl" || exit /b 1
         cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\rdna2_night_textures.cpp" /Fo:"%OUT%\rdna2_night_textures.obj" /Fe:"%OUT%\rdna2_night_textures.exe" /link d3d12.lib dxgi.lib || exit /b 1
         for %%K in (pointwise_parity pointwise_threshold) do (
             python -B "%SRC%\tools\rdna2\translate.py" --kernel %%K "%SRC%\tools\rdna2\pointwise.hsaco" "%OUT%\rdna2_%%K.hlsl" || exit /b 1

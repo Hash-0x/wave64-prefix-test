@@ -253,6 +253,26 @@ fotogramas, para cubrir tiles parciales y filas con padding. Los PNG
 exportados a tamaño completo deben coincidir byte por byte. La CI los
 publica como `rdna2-night-textures`. Se sigue usando únicamente WARP.
 
+## Escena 3D: buggy en un puesto de chatarra
+
+El ejecutable auxiliar también puede rasterizar una malla low-poly original
+a 640×360. La geometría usa cámara en perspectiva, normales e iluminación,
+más un búfer de profundidad D32. Un pase de cielo y los shaders de vértices
+y píxeles están escritos en HLSL nativo. La textura rasterizada pasa
+directamente de render target a recurso de lectura del filtro traducido
+desde RDNA 2, sin pasar por la CPU entre los pases.
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe --3d night-3d
+python tools/rdna2/export_night_demo.py night-3d
+```
+
+WARP es el único adaptador de la demo. Se cotejan los 230 400 píxeles
+filtrados con la referencia CPU después de ejecutar ambos pases. La CI
+publica el antes, el después y la comparación como `rdna2-night-3d`.
+La cámara es fija y la demo exporta fotogramas, no es un juego interactivo.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.
