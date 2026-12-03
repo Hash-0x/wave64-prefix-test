@@ -1,7 +1,9 @@
 #pragma once
+#include <memory>
+#include "rdna2_openmw_pond.h"
 
 // Two independent 12-step RGBA16F ping-pong replays on the software adapter.
-void VerifyOpenMWRipples(Gpu& g, const fs::path& output) {
+void VerifyOpenMWRipples(Gpu& g, const fs::path& output, bool combined = false) {
     namespace util = stk_motion;
     constexpr UINT n = 128, pixelCount = n*n, channels = 4;
     constexpr DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -29,13 +31,30 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output) {
         if (ax*ax+ay*ay<19) v=0x3400; // 0.25
         if (bx*bx+by*by<7) v=0x3000;   // 0.125, near the boundary
     }
-    void* memory=nullptr;
+    if(combined){
+        std::fill(init.begin(),init.end(),uint16_t{0});
+        for(UINT y=0;y<n;++y) for(UINT x=0;x<n;++x) {
+            const int dx=int(x)-54, dy=int(y)-72;
+            if(dx*dx+dy*dy<17) init[(y*n+x)*channels]=0x3600; // 0.375
+        }
+    }
     const D3D12_RANGE no{0,0};
-    Check(seed->Map(0,&no,&memory),"Map ripples seed");
-    for (UINT y=0;y<n;++y)
-        std::memcpy(static_cast<uint8_t*>(memory)+fp.Offset+y*fp.Footprint.RowPitch,init.data()+y*n*channels,
-                    static_cast<size_t>(rowBytes));
-    seed->Unmap(0,nullptr);
+    const auto writeSeed=[&](ID3D12Resource* b,const std::vector<uint16_t>& data){
+        void* memory=nullptr;
+        Check(b->Map(0,&no,&memory),"Map ripples seed");
+        for (UINT y=0;y<n;++y)
+            std::memcpy(static_cast<uint8_t*>(memory)+fp.Offset+y*fp.Footprint.RowPitch,data.data()+y*n*channels,
+                        static_cast<size_t>(rowBytes));
+        b->Unmap(0,nullptr);
+    };
+    writeSeed(seed.Get(),init);
+    ComPtr<ID3D12Resource> zero;
+    std::unique_ptr<OpenMWPond> scene;
+    if(combined){
+        zero=util::Resource(g,D3D12_HEAP_TYPE_UPLOAD,bufferDesc,D3D12_RESOURCE_STATE_GENERIC_READ);
+        writeSeed(zero.Get(),std::vector<uint16_t>(pixelCount*channels));
+        scene=std::make_unique<OpenMWPond>(g,root.Get());
+    }
 
     D3D12_DESCRIPTOR_HEAP_DESC sd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,8,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,0};
     D3D12_DESCRIPTOR_HEAP_DESC rd{D3D12_DESCRIPTOR_HEAP_TYPE_RTV,4,D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
@@ -85,8 +104,9 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output) {
     for(UINT step=0;step<12;++step){
         Check(g.allocator->Reset(),"Reset ripple allocator");
         Check(g.list->Reset(g.allocator.Get(),nullptr),"Reset ripple list");
-        if(step==0) for(UINT i:{0u,2u}){
-            const auto src=packed(seed.Get()),dst=util::Subresource(t[i].Get());
+        if(step==0 || (combined && step==2)) for(UINT i:{0u,2u}){
+            if(step==2) util::Transition(g,t[i].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
+            const auto src=packed(combined&&step==0?zero.Get():seed.Get()),dst=util::Subresource(t[i].Get());
             g.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
             util::Transition(g,t[i].Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         }
@@ -110,6 +130,12 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output) {
             g.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
             util::Transition(g,t[j].Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         }
+        if(scene){
+            const UINT next=1-(step%2);
+            scene->Draw(g,gpuSrv[next],step,0);
+            scene->Draw(g,gpuSrv[2+next],step,1);
+            scene->Draw(g,gpuSrv[2+next],step,2);
+        }
         Check(g.list->Close(),"Close ripple list");
         ID3D12CommandList* lists[]={g.list.Get()};
         g.queue->ExecuteCommandLists(1,lists);
@@ -123,10 +149,12 @@ void VerifyOpenMWRipples(Gpu& g, const fs::path& output) {
             if(k%channels>=2){neg|=q<-.01f; pos|=q>.01f;}
         }
         std::printf("OpenMW ripple DXIL on D3D12 WARP step %u: %u pixels, max deviation %.8f\n",step+1,pixelCount,maxError);
-        if(maxError>.02f || !neg || !pos || b==previous)
+        const bool still=combined&&step<2;
+        if(maxError>.02f || (still ? neg||pos : !neg||!pos||b==previous))
             throw std::runtime_error("ripple replay failed comparison or motion control");
         previous=b;
-        if(step==0||step==5||step==11){
+        if(scene) scene->Verify(step,output);
+        else if(step==0||step==5||step==11){
             const auto rgb=[&](const std::vector<uint16_t>& data){
                 std::vector<uint32_t> out(pixelCount,0xff000000u);
                 for(UINT k=0;k<pixelCount;++k){

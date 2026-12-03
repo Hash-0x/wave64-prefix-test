@@ -152,6 +152,9 @@ if /I "%~1"=="--rdna2-probe" (
         python -B "%SRC%\tools\rdna2\openmw-ripples\lift.py" "%SRC%\tools\rdna2\openmw-ripples\gfx1030.bin" hlsl "%OUT%\rdna2_ripples.hlsl" || exit /b 1
         dxc -T ps_6_0 -E mainPS -Ges -Fo "%OUT%\shaders\rdna2_ripples_ps.cso" "%OUT%\rdna2_ripples.hlsl" || exit /b 1
         dxc -T ps_6_0 -E ripples_reference -Ges -Fo "%OUT%\shaders\rdna2_ripples_ref_ps.cso" "%SRC%\shaders\rdna2_ripples_reference.hlsl" || exit /b 1
+        copy /Y "%OUT%\rdna2_openmw.hlsl" "%OUT%\pond_fresnel.generated.hlsl" >nul || exit /b 1
+        dxc -T ps_6_0 -E pond_ps -Ges -Fo "%OUT%\shaders\rdna2_pond_ref_ps.cso" "%SRC%\shaders\rdna2_openmw_pond.hlsl" || exit /b 1
+        dxc -T ps_6_0 -E pond_ps -Ges -D LIFTED_FRESNEL=1 -I "%OUT%" -Fo "%OUT%\shaders\rdna2_pond_ps.cso" "%SRC%\shaders\rdna2_openmw_pond.hlsl" || exit /b 1
         cl /nologo /std:c++17 /EHsc /O2 /W4 /permissive- /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX "%SRC%\src\rdna2_night_textures.cpp" /Fo:"%OUT%\rdna2_night_textures.obj" /Fe:"%OUT%\rdna2_night_textures.exe" /link d3d12.lib dxgi.lib || exit /b 1
         for %%K in (pointwise_parity pointwise_threshold) do (
             python -B "%SRC%\tools\rdna2\translate.py" --kernel %%K "%SRC%\tools\rdna2\pointwise.hsaco" "%OUT%\rdna2_%%K.hlsl" || exit /b 1
