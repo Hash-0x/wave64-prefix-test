@@ -361,12 +361,41 @@ build.bat --rdna2-probe --hsaco
 build\bin\rdna2_night_textures.exe --luxcore-linear
 ```
 
-También se compiló el [desenfoque gaussiano de LuxCore](https://github.com/LuxCoreRender/LuxCore/blob/c8f10e9ddf5171fa705782a3da3f48123f96a4cb/include/slg/film/imagepipeline/plugins/plugin_gaussianblur3x3_funcs.cl)
-con un adaptador de las macros de carga y almacenamiento RGB y grupos
-de 256 como su anfitrión original. Ambos kernels se rechazaron antes de
-emitir HLSL por la forma del grupo. Su código generado, además, usa
-bucles por fila o columna, cargas de varios canales e instrucciones FP32
-como recíproco y ajuste del exponente que no cubre este perfil.
+## Desenfoque gaussiano de LuxCoreRender
+
+El [OpenCL original del desenfoque gaussiano](https://github.com/LuxCoreRender/LuxCore/blob/c8f10e9ddf5171fa705782a3da3f48123f96a4cb/include/slg/film/imagepipeline/plugins/plugin_gaussianblur3x3_funcs.cl)
+se conserva sin modificaciones con su licencia y sus autores. El adaptador
+define únicamente los builtins/macros de acceso RGB y fija la forma del
+grupo a 256×1×1, como hace el anfitrión original.
+
+```sh
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx1030 -mwavefrontsize64 -mcode-object-version=5 -nogpulib -cl-kernel-arg-info -x cl -O2 -c tools/rdna2/luxcore_blur_shim.cl -o luxcore_gaussian.o
+ld.lld -shared luxcore_gaussian.o -o luxcore_gaussian.hsaco
+python tools/rdna2/translate.py --kernel GaussianBlur3x3FilterPlugin_FilterX luxcore_gaussian.hsaco blur_x.hlsl
+python tools/rdna2/translate.py --kernel GaussianBlur3x3FilterPlugin_FilterY luxcore_gaussian.hsaco blur_y.hlsl
+```
+
+El lector descodifica registros, cargas, escrituras, aritmética FP32
+y destinos de salto del binario, sin sustituir el kernel por un filtro
+escrito a mano. Genera HLSL por bloques con un presupuesto de ejecución,
+comprueba que cada salto llega al comienzo de una instrucción y rechaza
+usos numéricos de EXEC. Los accesos al RGB se acotan de forma explícita.
+El perfil admite solo este subconjunto sin comunicación entre hilos:
+RGB32F, dimensiones de 2 a 4096 y peso normal positivo de 1/1024 a 1.
+Las esperas de las lecturas del código nativo se traducen a lecturas
+síncronas. No se afirma equivalencia bit a bit del recíproco FP32.
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe --luxcore-blur
+```
+
+WARP encadena tres rondas de horizontal y vertical, como el motor, sin
+pasar los fotogramas por la CPU entre los pases. Se verifican ambos
+resultados finales contra un cálculo independiente en CPU, con tolerancia
+absoluta de 1e-5, centinelas y un contador de fallos que debe quedar a cero.
+Las pruebas usan 2×2, 17×11, 257×9 y 9×259, para cubrir lados, esquinas y
+más de un grupo en cada orientación.
 
 ## Reproducir el binario o probar solo el decodificador
 

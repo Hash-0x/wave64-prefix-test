@@ -120,6 +120,11 @@ if /I "%~1"=="--rdna2-probe" (
         python -B "%SRC%\tools\rdna2\test_luxcore_linear.py" || exit /b 1
         python -B "%SRC%\tools\rdna2\translate.py" --kernel LinearToneMap_Apply "%SRC%\tools\rdna2\luxcore_linear.hsaco" "%OUT%\rdna2_luxcore_linear.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_luxcore_linear.cso" "%OUT%\rdna2_luxcore_linear.hlsl" || exit /b 1
+        python -B "%SRC%\tools\rdna2\test_luxcore_gaussian.py" || exit /b 1
+        python -B "%SRC%\tools\rdna2\translate.py" --kernel GaussianBlur3x3FilterPlugin_FilterX "%SRC%\tools\rdna2\luxcore_gaussian.hsaco" "%OUT%\rdna2_luxcore_blur_x.hlsl" || exit /b 1
+        python -B "%SRC%\tools\rdna2\translate.py" --kernel GaussianBlur3x3FilterPlugin_FilterY "%SRC%\tools\rdna2\luxcore_gaussian.hsaco" "%OUT%\rdna2_luxcore_blur_y.hlsl" || exit /b 1
+        dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_luxcore_blur_x.cso" "%OUT%\rdna2_luxcore_blur_x.hlsl" || exit /b 1
+        dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_luxcore_blur_y.cso" "%OUT%\rdna2_luxcore_blur_y.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_edge_fixture.cso" "%SRC%\shaders\rdna2_edge_fixture.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -D RDNA2_TEXTURE_TARGET=1 -Fo "%OUT%\shaders\rdna2_night_scene_texture.cso" "%SRC%\shaders\rdna2_night_scene.hlsl" || exit /b 1
         dxc -T vs_6_0 -E mesh_vs -HV 2021 -Fo "%OUT%\shaders\rdna2_3d_mesh_vs.cso" "%SRC%\shaders\rdna2_scrapyard_3d.hlsl" || exit /b 1

@@ -117,6 +117,39 @@ def _linear_rgb_arguments(kernel, size):
     return roles
 
 
+def _gaussian_rgb_arguments(kernel, size):
+    expected = {
+        ("filmWidth", "uint", "by_value"): ("width", 4),
+        ("filmHeight", "uint", "by_value"): ("height", 4),
+        ("src", "float*", "global_buffer"): ("src", 8),
+        ("dst", "float*", "global_buffer"): ("dst", 8),
+        ("weight", "float", "by_value"): ("weight", 4),
+    }
+    args = kernel.get(".args")
+    if not isinstance(args, list) or len(args) != len(expected):
+        raise ValueError("unsupported Gaussian RGB argument count")
+    result, occupied = {}, set()
+    for arg in args:
+        if not isinstance(arg, dict):
+            raise ValueError("invalid Gaussian RGB metadata")
+        keys = (arg.get(".name"), arg.get(".type_name"), arg.get(".value_kind"))
+        if not all(isinstance(k, str) for k in keys) or keys not in expected:
+            raise ValueError("unsupported Gaussian RGB argument")
+        role, width = expected[keys]
+        offset = arg.get(".offset")
+        if (type(offset) is not int or offset < 0 or offset % width or offset + width > size
+                or arg.get(".size") != width or role in result or (width == 8 and arg.get(".address_space") != "global")
+                or (role == "src" and arg.get(".is_const") is not True)
+                or (role == "dst" and arg.get(".is_const") is True)):
+            raise ValueError("invalid Gaussian RGB argument role or range")
+        region = set(range(offset, offset + width))
+        if region & occupied:
+            raise ValueError("overlapping Gaussian RGB arguments")
+        occupied |= region
+        result[role] = offset
+    return result
+
+
 def read_kernel(blob, name):
     """Return machine code, argument roles keyed by kernarg offsets, and entry profile."""
     try:
@@ -173,8 +206,9 @@ def read_kernel(blob, name):
         lds_size = kernel.get(".group_segment_fixed_size")
         group = kernel.get(".reqd_workgroup_size")
         image2d = group == [16, 8, 1] and kernel.get(".language") == "Assembler"
-        if (kernel.get(".wavefront_size") != 64 or (group != [128, 1, 1] and not image2d)
-                or lds_size not in ((0,) if image2d else (0, 512))
+        gaussian = group == [256, 1, 1] and kernel.get(".language") == "OpenCL C"
+        if (kernel.get(".wavefront_size") != 64 or (group != [128, 1, 1] and not (image2d or gaussian))
+                or lds_size not in ((0,) if image2d or gaussian else (0, 512))
                 or kernel.get(".private_segment_fixed_size") != 0):
             raise ValueError("expected wave64, group size 128x1x1, supported LDS and no scratch")
         compiled = kernel.get(".language") == "OpenCL C"
@@ -183,8 +217,10 @@ def read_kernel(blob, name):
         size = kernel.get(".kernarg_segment_size")
         if type(size) is not int or not 20 <= size <= 256 or size % 4:
             raise ValueError("unsupported kernarg segment size")
-        rgb_args = _linear_rgb_arguments(kernel, size) if compiled and lds_size == 0 else None
-        if rgb_args is not None:
+        rgb_args = _linear_rgb_arguments(kernel, size) if compiled and lds_size == 0 and not gaussian else None
+        if gaussian:
+            offsets = _gaussian_rgb_arguments(kernel, size)
+        elif rgb_args is not None:
             offsets = rgb_args
         else:
             offsets = _image_arguments(kernel, size) if image2d else _arguments(kernel, size, lds_size)
@@ -208,7 +244,7 @@ def read_kernel(blob, name):
         if not isinstance(kernel.get(".symbol"), str):
             raise ValueError("kernel descriptor symbol is missing")
         descriptor_addr, descriptor = get_symbol(kernel[".symbol"], "STT_OBJECT", ".rodata", 64)
-        code_addr, code = get_symbol(name, "STT_FUNC", ".text", 512 if image2d else 256)
+        code_addr, code = get_symbol(name, "STT_FUNC", ".text", 1024 if gaussian else (512 if image2d else 256))
         if len(descriptor) != 64 or descriptor_addr % 64 or code_addr % 256:
             raise ValueError("invalid kernel descriptor or entry alignment")
         lds, scratch, kernarg = struct.unpack_from("<III", descriptor)

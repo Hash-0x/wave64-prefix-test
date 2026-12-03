@@ -69,6 +69,8 @@ jobs:
           }
       - name: Verify the translated upstream LuxCore exposure shader in WARP
         run: build/bin/rdna2_night_textures.exe --luxcore-linear
+      - name: Verify the translated upstream LuxCore Gaussian passes in WARP
+        run: build/bin/rdna2_night_textures.exe --luxcore-blur
       - uses: actions/upload-artifact@v7
         with:
           name: rdna2-moving-outline
