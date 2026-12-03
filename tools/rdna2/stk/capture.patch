@@ -1,0 +1,27 @@
+--- capture_vkquake.c
++++ capture_stk.c
+@@ -115,8 +115,14 @@
+         {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_VERTEX_BIT,.module=vs,.pName="main"},
+         {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=ps,.pName="main"},
+     };
+-    VkPushConstantRange pc={.stageFlags=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,.size=80};
+-    VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.pushConstantRangeCount=1,.pPushConstantRanges=&pc};
++    VkDescriptorSetLayoutBinding bindings[]={
++      {.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT},
++      {.binding=1,.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT},
++      {.binding=2,.descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT},
++    };
++    VkDescriptorSetLayoutCreateInfo dli={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=3,.pBindings=bindings};
++    VkDescriptorSetLayout set; CHECK(vkCreateDescriptorSetLayout(device,&dli,NULL,&set));
++    VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&set};
+     VkPipelineLayout layout; CHECK(vkCreatePipelineLayout(device,&li,NULL,&layout));
+     VkAttachmentDescription attachment={.format=VK_FORMAT_R8G8B8A8_UNORM,.samples=VK_SAMPLE_COUNT_1_BIT,
+         .loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR,.storeOp=VK_ATTACHMENT_STORE_OP_STORE,
+@@ -159,6 +165,7 @@
+     vkDestroyPipeline(device,pipeline,NULL);
+     vkDestroyRenderPass(device,render,NULL);
+     vkDestroyPipelineLayout(device,layout,NULL);
++    vkDestroyDescriptorSetLayout(device,set,NULL);
+     vkDestroyShaderModule(device,ps,NULL);
+     vkDestroyShaderModule(device,vs,NULL);
+     vkDestroyDevice(device,NULL);
