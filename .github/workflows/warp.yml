@@ -19,6 +19,8 @@ jobs:
         run: build/bin/wave64_prefix_test.exe --rdna2-probe
       - name: Translate linked AMDHSA code object and verify on WARP
         run: build/bin/wave64_prefix_test.exe --rdna2-hsaco
+      - name: Translate compiled OpenCL kernels and verify on WARP
+        run: build/bin/wave64_prefix_test.exe --rdna2-opencl
       - uses: actions/upload-artifact@v7
         with:
           name: wave64-prefix-test

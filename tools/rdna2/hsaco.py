@@ -49,7 +49,7 @@ def _arguments(kernel, size):
 
 
 def read_kernel(blob, name):
-    """Return bounded machine code and argument roles keyed by kernarg offsets."""
+    """Return machine code, argument roles keyed by kernarg offsets, and entry profile."""
     try:
         from elftools.common.exceptions import ELFError
         from elftools.elf.elffile import ELFFile
@@ -101,12 +101,14 @@ def read_kernel(blob, name):
         if len(matches) != 1:
             raise ValueError(f"kernel {name!r} is missing or ambiguous")
         kernel = matches[0]
+        lds_size = kernel.get(".group_segment_fixed_size")
         if (kernel.get(".wavefront_size") != 64 or kernel.get(".reqd_workgroup_size") != [128, 1, 1]
-                or kernel.get(".group_segment_fixed_size") != 512
-                or kernel.get(".private_segment_fixed_size") != 0):
-            raise ValueError("expected wave64, group size 128x1x1, 512 bytes LDS and no scratch")
+                or lds_size not in (0, 512) or kernel.get(".private_segment_fixed_size") != 0):
+            raise ValueError("expected wave64, group size 128x1x1, supported LDS and no scratch")
+        if lds_size == 0 and kernel.get(".language") != "OpenCL C":
+            raise ValueError("the pointwise profile expects OpenCL metadata")
         size = kernel.get(".kernarg_segment_size")
-        if type(size) is not int or not 20 <= size <= 256 or size % 8:
+        if type(size) is not int or not 20 <= size <= 256 or size % 4:
             raise ValueError("unsupported kernarg segment size")
         offsets = _arguments(kernel, size)
 
@@ -135,11 +137,13 @@ def read_kernel(blob, name):
         lds, scratch, kernarg = struct.unpack_from("<III", descriptor)
         entry = struct.unpack_from("<q", descriptor, 16)[0]
         rsrc2, properties = struct.unpack_from("<IH", descriptor, 52)
-        # Exactly two user SGPRs for kernarg, then group ID X. System VGPR v0
-        # is local ID X; kernarg enable is the only code property (wave64).
-        if ((lds, scratch, kernarg) != (512, 0, size) or rsrc2 != 0x84 or properties != 8
-                or descriptor_addr + entry != code_addr):
+        # The OpenCL profile adds four private-segment-buffer SGPRs before
+        # kernarg. It has no scratch instructions and never reads those SGPRs
+        # until they are overwritten. Both profiles have group/local ID X only.
+        expected_rsrc2, expected_properties = (0x8C, 9) if lds_size == 0 else (0x84, 8)
+        if ((lds, scratch, kernarg) != (lds_size, 0, size) or rsrc2 != expected_rsrc2
+                or properties != expected_properties or descriptor_addr + entry != code_addr):
             raise ValueError("kernel descriptor disagrees with the supported entry ABI")
-        return code, offsets
+        return code, offsets, lds_size
     except (ELFError, struct.error, TypeError, IndexError, KeyError) as exc:
         raise ValueError("malformed AMDHSA code object") from exc

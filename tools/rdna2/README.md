@@ -97,6 +97,38 @@ o una ABI incompatible. Este perfil requiere símbolos dinámicos con tamaño
 y los metadatos de acceso a recursos; no admite cualquier kernel de ROCm.
 La CI ejecuta los tamaños 256 y 193 en WARP también por esta ruta.
 
+## Entrada compilada desde OpenCL C
+
+`pointwise.hsaco` contiene dos kernels **generados por Clang 19.1.7**, no
+ensamblador escrito a mano. Ambos leen un entero, eligen su transformación y
+guardan el resultado. `pointwise_parity` decide por paridad y
+`pointwise_threshold` por umbral; el segundo invierte también el orden de los
+buffers en la firma. El traductor sigue los valores de registros, el enmascarado
+EXEC y el salto al final, los pares de dirección de 64 bits, las esperas, la
+comparación y la selección. Los metadatos determinan qué buffer es de lectura
+y cuál de escritura. No depende del nombre del kernel para elegir la operación.
+
+Este perfil admite un solo bloque enmascarado para accesos lineales de 32 bits,
+sin LDS, bucles ni saltos generales. El índice es unidimensional; con los
+límites de despacho D3D12 el desplazamiento en bytes cabe en 32 bits. Se
+rechazan direcciones no demostradas e instrucciones fuera de ese subconjunto.
+La prueba en WARP verifica 256 y 193 elementos por kernel con una referencia
+CPU; en el grupo parcial comprueba también que no se toquen los 63 centinelas.
+
+```sh
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx1030 -mwavefrontsize64 -mcode-object-version=5 -nogpulib -x cl -O2 -c tools/rdna2/pointwise.cl -o pointwise.o
+ld.lld -shared pointwise.o -o pointwise.hsaco
+python tools/rdna2/translate.py --kernel pointwise_parity pointwise.hsaco pointwise.hlsl
+python tools/rdna2/test_pointwise.py
+```
+
+Para ejecutar ambos en Windows, tras instalar los requisitos `.hsaco`:
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\wave64_prefix_test.exe --rdna2-opencl
+```
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

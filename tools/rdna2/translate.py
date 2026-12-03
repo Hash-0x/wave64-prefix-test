@@ -6,6 +6,7 @@ import struct
 import sys
 
 from hsaco import MAX_HSACO_BYTES, read_kernel
+from pointwise import translate_pointwise
 
 WAVE_SIZE = 64
 MAX_WORDS = 32
@@ -244,7 +245,9 @@ def translate(blob, group_size=WAVE_SIZE, *, global_buffers=False):
 
 
 def translate_hsaco(blob, name):
-    code, offsets = read_kernel(blob, name)
+    code, offsets, lds_size = read_kernel(blob, name)
+    if lds_size == 0:
+        return translate_pointwise(code, offsets)
     if len(code) % 4 or not 10 * 4 < len(code) <= (10 + MAX_WORDS) * 4:
         raise ValueError("unexpected kernel instruction length")
     words = struct.unpack(f"<{len(code) // 4}I", code)
