@@ -21,6 +21,10 @@
 #include <d3d12.h>
 #include <d3d12sdklayers.h>  // ID3D12Debug, ID3D12InfoQueue
 #include <dxgi1_6.h>
+#if __has_include(<dxcore.h>)
+#include <dxcore.h>
+#define WAVE64_HAVE_DXCORE 1
+#endif
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -40,6 +44,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "report.h"
 
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
@@ -98,12 +104,12 @@ const char* VendorName(UINT id) {
 
 std::vector<uint8_t> ReadBinary(const fs::path& p) {
     std::ifstream f(p, std::ios::binary | std::ios::ate);
-    if (!f) throw std::runtime_error("No se pudo abrir el shader: " + p.string());
+    if (!f) throw std::runtime_error("No se pudo abrir el shader: " + p.u8string());
     const std::streamsize size = f.tellg();
     f.seekg(0, std::ios::beg);
     std::vector<uint8_t> data(static_cast<size_t>(size));
     if (size > 0 && !f.read(reinterpret_cast<char*>(data.data()), size))
-        throw std::runtime_error("No se pudo leer el shader: " + p.string());
+        throw std::runtime_error("No se pudo leer el shader: " + p.u8string());
     return data;
 }
 
@@ -211,6 +217,43 @@ void CreateDevice(Gpu& g, int requestedIndex) {
         }
     }
     throw std::runtime_error("No se pudo crear un dispositivo D3D12 en el adaptador solicitado.");
+}
+
+// DXCore identifica el mismo adaptador por LUID. Si no está disponible
+// (por ejemplo, con un Windows antiguo), el informe deja la versión a null.
+std::string QueryDriverVersion(const LUID& luid) {
+#ifdef WAVE64_HAVE_DXCORE
+    struct Module {
+        HMODULE handle = LoadLibraryExW(L"dxcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        ~Module() { if (handle) FreeLibrary(handle); }
+    } module;
+    if (!module.handle) return {};
+    using CreateFactory = HRESULT (WINAPI*)(REFIID, void**);
+    const auto proc = GetProcAddress(module.handle, "DXCoreCreateAdapterFactory");
+    if (!proc) return {};
+    // Evita la advertencia de MSVC al convertir directamente FARPROC.
+    static_assert(sizeof(proc) == sizeof(CreateFactory));
+    CreateFactory create{};
+    std::memcpy(&create, &proc, sizeof(create));
+    ComPtr<IDXCoreAdapterFactory> factory;
+    ComPtr<IDXCoreAdapter> adapter;
+    uint64_t version = 0;
+    if (FAILED(create(IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->GetAdapterByLuid(luid, IID_PPV_ARGS(&adapter))) ||
+        !adapter->IsPropertySupported(DXCoreAdapterProperty::DriverVersion) ||
+        FAILED(adapter->GetProperty(DXCoreAdapterProperty::DriverVersion, sizeof(version), &version)) ||
+        version == 0)
+        return {};
+    std::string result;
+    for (int shift = 48; shift >= 0; shift -= 16) {
+        if (!result.empty()) result += '.';
+        result += std::to_string((version >> shift) & 0xFFFF);
+    }
+    return result;
+#else
+    (void)luid;
+    return {};
+#endif
 }
 
 Features QueryFeatures(ID3D12Device* dev) {
@@ -1392,7 +1435,7 @@ size_t PrintDebugMessages(ID3D12Device* device) {
 #include "cache.h"
 
 void PrintUsage() {
-    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output] [--cache DIR]\n");
+    std::printf("Uso: wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate] [--frame] [--lod] [--raster] [--output] [--cache DIR] [--report ARCHIVO]\n");
 }
 
 // ------------------------------------------------------------------- main
@@ -1409,7 +1452,7 @@ int Run(int argc, char** argv) {
     bool lod = false;
     bool raster = false;
     bool output = false;
-    fs::path shaderDir, diskDir, cacheDir;
+    fs::path shaderDir, diskDir, cacheDir, reportPath;
     std::string cacheCase;  // solo para los procesos que lanza --cache
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -1427,9 +1470,18 @@ int Run(int argc, char** argv) {
         else if (a == "--output")                  output = true;
         else if (a == "--disk" && i + 1 < argc)    diskDir = argv[++i];
         else if (a == "--cache" && i + 1 < argc)   cacheDir = argv[++i];
+        else if (a == "--report" && i + 1 < argc && argv[i + 1][0] != '\0' &&
+                 argv[i + 1][0] != '-')      reportPath = argv[++i];
         else if (a == "--case" && i + 1 < argc)    cacheCase = argv[++i];
         else if (a == "--help" || a == "-h") { PrintUsage(); return kExitPass; }
         else { PrintUsage(); return kExitSetupError; }
+    }
+
+    const bool otherMode = stream || bc || filter || emulate || frame || lod || raster ||
+                           output || !diskDir.empty() || !cacheDir.empty();
+    if (!reportPath.empty() && otherMode) {
+        std::fprintf(stderr, "ERROR: --report solo admite las pruebas de ondas.\n");
+        return kExitSetupError;
     }
 
     if (shaderDir.empty()) {
@@ -1485,7 +1537,7 @@ int Run(int argc, char** argv) {
         return kExitSetupError;
     }
     UploadInput(g, input);
-    if (stream || bc || filter || emulate || frame || lod || raster || output || !diskDir.empty() || !cacheDir.empty()) {
+    if (otherMode) {
         size_t bad = stream ? RunStreaming(g, shaderDir, input) : 0;
         if (!diskDir.empty()) bad += RunDisk(g, shaderDir, diskDir);
         if (bc) bad += RunBc(g, shaderDir);
@@ -1524,6 +1576,7 @@ int Run(int argc, char** argv) {
     std::vector<Record> native;
     bool haveNative = false;
     std::string nativeSkip;
+    auto nativeStatus = wave_report::NativeStatus::skipped;
     if (!f.waveOps) {
         nativeSkip = "el adaptador no declara WaveOps";
     } else if (f.highestSM < 0x66) {
@@ -1538,6 +1591,7 @@ int Run(int argc, char** argv) {
             native = RunPass(g, pso.Get());
             haveNative = true;
         } catch (const std::exception& e) {
+            nativeStatus = wave_report::NativeStatus::error;
             nativeSkip = std::string("error al ejecutarla: ") + e.what();
         }
     }
@@ -1577,10 +1631,13 @@ int Run(int argc, char** argv) {
     }
 
     bool nativePass = false;
+    bool nativeMatchesLogical = false;
     if (haveNative) {
         const WaveReport nr = AnalyzeWave(native, input, cpu);
         PrintWaveReport("Ruta nativa [WaveSize(64)]:", nr);
         nativePass = nr.consistent && nr.minLanes == kLogicalWave && nr.maxLanes == kLogicalWave;
+        nativeStatus = nativePass ? wave_report::NativeStatus::pass : wave_report::NativeStatus::fail;
+        nativeMatchesLogical = nr.matchesLogical;
     }
 
     for (const auto& d : divs) PrintDivergence(d);
@@ -1700,6 +1757,25 @@ int Run(int argc, char** argv) {
     const size_t debugErrors = debug ? PrintDebugMessages(g.device.Get()) : 0;
     debugDump.device = nullptr;
     const int code = (mismatches > 0) ? kExitLogicalFail : (debugErrors > 0) ? kExitSetupError : kExitPass;
+    if (!reportPath.empty()) {
+        wave_report::Report report;
+        report.adapter = ToUtf8(g.desc.Description);
+        report.driverVersion = QueryDriverVersion(g.desc.AdapterLuid);
+        report.vendorId = g.desc.VendorId;
+        report.deviceId = g.desc.DeviceId;
+        report.software = (g.desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+        report.waveOps = f.waveOps;
+        report.laneMin = f.laneMin;
+        report.laneMax = f.laneMax;
+        report.shaderModel = f.highestSM;
+        report.emulatedMismatches = mismatches;
+        report.debugErrors = debugErrors;
+        report.exitCode = code;
+        report.nativeStatus = nativeStatus;
+        report.nativeReason = nativeSkip;
+        report.nativeMatchesLogical = nativeMatchesLogical;
+        wave_report::WriteFile(reportPath, report);
+    }
     std::printf("Código de salida: %d\n", code);
     return code;
 }

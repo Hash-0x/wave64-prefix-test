@@ -178,13 +178,23 @@ On every change, GitHub Actions builds it and runs the 32 tests and `--bc`, `--f
 **Run it on your card:** [share the results](https://github.com/Hash-0x/wave64-prefix-test/issues/new?template=gpu-results.yml). The form has the commands and where to download it already built,
 without Visual Studio. AMD cards with 64-lane waves help the most.
 
+To share a machine-readable summary of the wave tests, run
+`wave64_prefix_test.exe --report wave-report.json`. This replaces the named file if it
+exists and does not apply to the separate texture, streaming, or render modes.
+It records the adapter and driver (if available), and separates the emulated verdict
+from native wave64 (`pass`, `fail`, `skipped`, or `error`).
+`hardware_reference_match: true` means the observed hardware wave64 prefix sum
+matched the logical CPU reference, not that every other test ran on native wave64.
+A software adapter such as WARP never counts as hardware validation.
+The native result remains diagnostic: it does not change the process exit code.
+
 <details>
 <summary><b>Options and exit codes</b></summary>
 
 ```
 wave64_prefix_test.exe [--adapter N] [--shaders DIR] [--debug] [--bench] [--stream] [--disk DIR] [--bc] [--filter] [--emulate]
                        [--frame] [--lod] [--raster]
-                       [--output] [--cache DIR]
+                       [--output] [--cache DIR] [--report FILE]
   --adapter N   index of the adapter in the printed list (default: the first hardware one)
   --shaders DIR folder with the .cso files (default: bin\shaders next to the .exe)
   --debug       enables the D3D12 debug layer and shows its messages (needs Windows "Graphics Tools")
