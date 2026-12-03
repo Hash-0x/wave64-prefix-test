@@ -1433,7 +1433,7 @@ void PrintUsage() {
 }
 
 // Este prototipo solo se ejecuta en WARP. No cae al adaptador físico si falla.
-enum class Rdna2Probe { Raw, Hsaco, OpenCL, UniformLoop, DivergentLoop };
+enum class Rdna2Probe { Raw, Hsaco, OpenCL, UniformLoop, DivergentLoop, FusedExchange };
 
 int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
     Gpu g;
@@ -1562,6 +1562,21 @@ int RunRdna2Probe(Rdna2Probe mode = Rdna2Probe::Raw) {
                 return value ^ 13u;
             });
         }
+    } else if (mode == Rdna2Probe::FusedExchange) {
+        constexpr UINT trips[] = {0u, 3u, 16u, 31u};
+        auto values = input;
+        for (size_t i = 0; i < values.size(); ++i)
+            values[i] = (values[i] & ~31u) | trips[i % 4];
+        UploadInput(g, values);
+        global = verifyBuffers("fused_exchange", [&](UINT i, UINT count) {
+            const UINT lane = i % ldsGroupSize;
+            const UINT peer = lane < kLogicalWave ? i + kLogicalWave : i - kLogicalWave;
+            if (peer >= count) return 0u;
+            uint32_t value = values[peer];
+            const UINT limit = peer % 4 >= 2 ? 16u : trips[peer % 4];
+            for (UINT n = 0; n < limit; ++n) value = (value ^ 21u) + 7u;
+            return value ^ 13u;
+        });
     } else {
         const char* name = mode == Rdna2Probe::Hsaco ? "global_lds_hsaco" : "global_lds_wave64";
         global = verifyBuffers(name, [&](UINT i, UINT count) {
@@ -1586,6 +1601,8 @@ int Run(int argc, char** argv) {
         return RunRdna2Probe(Rdna2Probe::UniformLoop);
     if (argc == 2 && std::strcmp(argv[1], "--rdna2-divergent") == 0)
         return RunRdna2Probe(Rdna2Probe::DivergentLoop);
+    if (argc == 2 && std::strcmp(argv[1], "--rdna2-exchange") == 0)
+        return RunRdna2Probe(Rdna2Probe::FusedExchange);
     int adapterIndex = -1;
     bool debug = false;
     bool bench = false;

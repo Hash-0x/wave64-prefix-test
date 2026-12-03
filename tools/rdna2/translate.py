@@ -245,9 +245,9 @@ def translate(blob, group_size=WAVE_SIZE, *, global_buffers=False):
 
 
 def translate_hsaco(blob, name):
-    code, offsets, lds_size = read_kernel(blob, name)
-    if lds_size == 0:
-        return translate_pointwise(code, offsets)
+    code, offsets, lds_size, compiled = read_kernel(blob, name)
+    if compiled:
+        return translate_pointwise(code, offsets, exchange=lds_size == 512)
     if len(code) % 4 or not 10 * 4 < len(code) <= (10 + MAX_WORDS) * 4:
         raise ValueError("unexpected kernel instruction length")
     words = struct.unpack(f"<{len(code) // 4}I", code)

@@ -175,6 +175,28 @@ pasadas de 193 elementos: una mezcla solicitudes de 0, 3, 16 y 31 vueltas;
 en la otra todos los hilos piden cero. Cada pasada comprueba 63 centinelas
 fuera del rango lógico, y todas se ejecutan exclusivamente en WARP.
 
+## Bucle divergente seguido de intercambio LDS
+
+`fused_exchange.hsaco` se compila con Clang 19.1.7 desde
+`fused_exchange.cl`. Un primer control de límites protege la lectura
+global y el bucle de cada hilo. Después se restaura EXEC **para los 128
+hilos**: los que no tienen entrada aportan cero a LDS. La espera y la barrera
+van fuera de ambas ramas. Un segundo control de límites protege la lectura
+del hilo de la otra wave y la escritura global. Se validan direcciones,
+máscaras, esperas, la barrera incondicional y el dato que se escribe.
+
+```sh
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx1030 -mwavefrontsize64 -mcode-object-version=5 -nogpulib -x cl -O2 -c tools/rdna2/fused_exchange.cl -o fused_exchange.o
+ld.lld -shared fused_exchange.o -o fused_exchange.hsaco
+python tools/rdna2/translate.py --kernel fused_exchange fused_exchange.hsaco fused_exchange.hlsl
+python tools/rdna2/test_fused_exchange.py
+```
+
+En Windows, `build.bat --rdna2-probe --hsaco` incluye el shader.
+`build\bin\wave64_prefix_test.exe --rdna2-exchange` compara 256 y 193
+resultados con la CPU en WARP, incluidos los ceros de parejas ausentes y
+los 63 centinelas del grupo parcial.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

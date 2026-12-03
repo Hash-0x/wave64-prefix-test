@@ -110,7 +110,8 @@ def read_kernel(blob, name):
         if (kernel.get(".wavefront_size") != 64 or kernel.get(".reqd_workgroup_size") != [128, 1, 1]
                 or lds_size not in (0, 512) or kernel.get(".private_segment_fixed_size") != 0):
             raise ValueError("expected wave64, group size 128x1x1, supported LDS and no scratch")
-        if lds_size == 0 and kernel.get(".language") != "OpenCL C":
+        compiled = kernel.get(".language") == "OpenCL C"
+        if lds_size == 0 and not compiled:
             raise ValueError("the pointwise profile expects OpenCL metadata")
         size = kernel.get(".kernarg_segment_size")
         if type(size) is not int or not 20 <= size <= 256 or size % 4:
@@ -145,10 +146,10 @@ def read_kernel(blob, name):
         # The OpenCL profile adds four private-segment-buffer SGPRs before
         # kernarg. It has no scratch instructions and never reads those SGPRs
         # until they are overwritten. Both profiles have group/local ID X only.
-        expected_rsrc2, expected_properties = (0x8C, 9) if lds_size == 0 else (0x84, 8)
+        expected_rsrc2, expected_properties = (0x8C, 9) if compiled else (0x84, 8)
         if ((lds, scratch, kernarg) != (lds_size, 0, size) or rsrc2 != expected_rsrc2
                 or properties != expected_properties or descriptor_addr + entry != code_addr):
             raise ValueError("kernel descriptor disagrees with the supported entry ABI")
-        return code, offsets, lds_size
+        return code, offsets, lds_size, compiled
     except (ELFError, struct.error, TypeError, IndexError, KeyError) as exc:
         raise ValueError("malformed AMDHSA code object") from exc
