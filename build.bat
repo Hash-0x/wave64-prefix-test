@@ -111,6 +111,9 @@ if /I "%~1"=="--rdna2-probe" (
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_scene.cso" "%SRC%\shaders\rdna2_night_scene.hlsl" || exit /b 1
         python -B "%SRC%\tools\rdna2\translate.py" --kernel night_grade --texture2d "%SRC%\tools\rdna2\night_grade.hsaco" "%OUT%\rdna2_night_grade_texture.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_grade_texture.cso" "%OUT%\rdna2_night_grade_texture.hlsl" || exit /b 1
+        python -B "%SRC%\tools\rdna2\test_image2d.py" || exit /b 1
+        python -B "%SRC%\tools\rdna2\translate.py" --kernel night_grade_image "%SRC%\tools\rdna2\night_grade_image.hsaco" "%OUT%\rdna2_night_grade_image.hlsl" || exit /b 1
+        dxc -T cs_6_0 -E main -HV 2021 -Fo "%OUT%\shaders\rdna2_night_grade_image.cso" "%OUT%\rdna2_night_grade_image.hlsl" || exit /b 1
         dxc -T cs_6_0 -E main -HV 2021 -D RDNA2_TEXTURE_TARGET=1 -Fo "%OUT%\shaders\rdna2_night_scene_texture.cso" "%SRC%\shaders\rdna2_night_scene.hlsl" || exit /b 1
         dxc -T vs_6_0 -E mesh_vs -HV 2021 -Fo "%OUT%\shaders\rdna2_3d_mesh_vs.cso" "%SRC%\shaders\rdna2_scrapyard_3d.hlsl" || exit /b 1
         dxc -T ps_6_0 -E mesh_ps -HV 2021 -Fo "%OUT%\shaders\rdna2_3d_mesh_ps.cso" "%SRC%\shaders\rdna2_scrapyard_3d.hlsl" || exit /b 1

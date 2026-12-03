@@ -273,6 +273,39 @@ filtrados con la referencia CPU después de ejecutar ambos pases. La CI
 publica el antes, el después y la comparación como `rdna2-night-3d`.
 La cámara es fija y la demo exporta fotogramas, no es un juego interactivo.
 
+## La escena 3D con instrucciones nativas de imagen RDNA 2
+
+`night_grade_image.hsaco` es un ELF enlazado desde ensamblador gfx1030.
+Contiene `image_load` y `image_store` reales con `dim:2D`, `dmask:0x1`
+y coordenadas enteras. Esta ruta no usa la opción `--texture2d` de
+reasignación de buffers. Valida metadatos de lectura/escritura, el
+descriptor de kernel, la carga de ambos descriptores de recursos, las
+coordenadas XY, el control de límites en ambos ejes y las esperas.
+
+La ABI sintética vincula los dos argumentos de imagen a `t0` y `u0`;
+el anfitrión Direct3D 12 usa vistas `R32_UINT` con un RGBA8 empaquetado
+por texel. No se interpretan descriptores de textura de un juego, ni se
+admiten filtrado, samplers, mips explícitos o formatos arbitrarios.
+
+```sh
+llvm-mc -triple amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize64 -filetype=obj tools/rdna2/night_grade_image.s -o night_grade_image.o
+ld.lld -shared night_grade_image.o -o night_grade_image.hsaco
+python tools/rdna2/translate.py --kernel night_grade_image night_grade_image.hsaco night_grade_image.hlsl
+python tools/rdna2/test_image2d.py
+```
+
+```bat
+build.bat --rdna2-probe --hsaco
+build\bin\rdna2_night_textures.exe --3d-native-image night-native-image
+python tools/rdna2/export_night_demo.py night-native-image
+```
+
+WARP compara los 230 400 píxeles filtrados contra la CPU; la CI comprueba
+que los PNG coinciden byte por byte con la ruta anterior. El nuevo
+dispatch del filtro incluye un grupo extra en cada eje para ejercitar
+ambas comprobaciones de límites. El artefacto se llama
+`rdna2-night-native-image`.
+
 ## Reproducir el binario o probar solo el decodificador
 
 Los archivos `.bin` se ensamblaron con LLVM 19 y contienen solo la sección `.text`.

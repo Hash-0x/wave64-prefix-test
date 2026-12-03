@@ -32,7 +32,8 @@ void CreateNightTextureSignature(Gpu& g) {
           "CreateRootSignature (night textures)");
 }
 
-NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = false) {
+NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = false,
+                               bool nativeImage = false) {
     if (!width || !height || width > 4096 || height > 4096)
         throw std::invalid_argument("invalid demo texture dimensions");
 
@@ -51,7 +52,8 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = f
     ComPtr<ID3D12PipelineState> scenePso;
     if (!threeD)
         scenePso = CreatePso(g, ReadBinary(shaders / "rdna2_night_scene_texture.cso"), "night_scene_texture");
-    const auto gradePso = CreatePso(g, ReadBinary(shaders / "rdna2_night_grade_texture.cso"), "night_grade_texture");
+    const char* grade = nativeImage ? "rdna2_night_grade_image.cso" : "rdna2_night_grade_texture.cso";
+    const auto gradePso = CreatePso(g, ReadBinary(shaders / grade), grade);
 
     D3D12_RESOURCE_DESC texDesc{};
     texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -156,7 +158,8 @@ NightFrames RenderNightTextures(Gpu& g, UINT width, UINT height, bool threeD = f
     g.list->SetPipelineState(gradePso.Get());
     g.list->SetComputeRootDescriptorTable(0, gpu(2));
     g.list->SetComputeRootDescriptorTable(1, gpu(3));
-    g.list->Dispatch(groupsX, groupsY, 1);
+    const UINT extra = nativeImage ? 1u : 0u; // Exercise both out-of-range axes.
+    g.list->Dispatch(groupsX + extra, groupsY + extra, 1);
     transition(scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
     transition(filtered.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
 

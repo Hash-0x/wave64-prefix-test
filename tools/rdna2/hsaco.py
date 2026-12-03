@@ -53,6 +53,37 @@ def _arguments(kernel, size, lds_size):
     return offsets
 
 
+def _image_arguments(kernel, size):
+    args = kernel.get(".args")
+    if not isinstance(args, list) or len(args) != 4:
+        raise ValueError("image ABI requires two 2D resources, width and height")
+    roles, occupied = {}, set()
+    for arg in args:
+        if not isinstance(arg, dict):
+            raise ValueError("malformed image argument")
+        offset, width = arg.get(".offset"), arg.get(".size")
+        if type(offset) is not int or type(width) is not int or width not in (4, 8):
+            raise ValueError("invalid image argument offset or size")
+        if offset < 0 or offset % width or offset + width > size:
+            raise ValueError("out-of-bounds image argument")
+        region = set(range(offset, offset + width))
+        if occupied & region:
+            raise ValueError("image arguments overlap")
+        occupied |= region
+        if width == 8 and arg.get(".value_kind") == "image" and arg.get(".type_name") == "image2d_t":
+            role = arg.get(".access")
+            if role not in ("read_only", "write_only"):
+                raise ValueError("image access must be read_only or write_only")
+        elif width == 4 and arg.get(".value_kind") == "by_value" and arg.get(".name") in ("width", "height"):
+            role = arg[".name"]
+        else:
+            raise ValueError("unsupported image argument")
+        roles[offset] = role
+    if set(roles.values()) != {"read_only", "write_only", "width", "height"}:
+        raise ValueError("duplicate or missing image ABI roles")
+    return roles
+
+
 def read_kernel(blob, name):
     """Return machine code, argument roles keyed by kernarg offsets, and entry profile."""
     try:
@@ -107,16 +138,19 @@ def read_kernel(blob, name):
             raise ValueError(f"kernel {name!r} is missing or ambiguous")
         kernel = matches[0]
         lds_size = kernel.get(".group_segment_fixed_size")
-        if (kernel.get(".wavefront_size") != 64 or kernel.get(".reqd_workgroup_size") != [128, 1, 1]
-                or lds_size not in (0, 512) or kernel.get(".private_segment_fixed_size") != 0):
+        group = kernel.get(".reqd_workgroup_size")
+        image2d = group == [16, 8, 1] and kernel.get(".language") == "Assembler"
+        if (kernel.get(".wavefront_size") != 64 or (group != [128, 1, 1] and not image2d)
+                or lds_size not in ((0,) if image2d else (0, 512))
+                or kernel.get(".private_segment_fixed_size") != 0):
             raise ValueError("expected wave64, group size 128x1x1, supported LDS and no scratch")
         compiled = kernel.get(".language") == "OpenCL C"
-        if lds_size == 0 and not compiled:
+        if lds_size == 0 and not (compiled or image2d):
             raise ValueError("the pointwise profile expects OpenCL metadata")
         size = kernel.get(".kernarg_segment_size")
         if type(size) is not int or not 20 <= size <= 256 or size % 4:
             raise ValueError("unsupported kernarg segment size")
-        offsets = _arguments(kernel, size, lds_size)
+        offsets = _image_arguments(kernel, size) if image2d else _arguments(kernel, size, lds_size)
 
         def get_symbol(symbol_name, symbol_type, section_name, max_size):
             candidates = symbols.get_symbol_by_name(symbol_name) or []
@@ -142,14 +176,15 @@ def read_kernel(blob, name):
             raise ValueError("invalid kernel descriptor or entry alignment")
         lds, scratch, kernarg = struct.unpack_from("<III", descriptor)
         entry = struct.unpack_from("<q", descriptor, 16)[0]
-        rsrc2, properties = struct.unpack_from("<IH", descriptor, 52)
+        rsrc1, rsrc2, properties = struct.unpack_from("<IIH", descriptor, 48)
         # The OpenCL profile adds four private-segment-buffer SGPRs before
         # kernarg. It has no scratch instructions and never reads those SGPRs
         # until they are overwritten. Both profiles have group/local ID X only.
-        expected_rsrc2, expected_properties = (0x8C, 9) if compiled else (0x84, 8)
+        expected_rsrc2, expected_properties = (0x984, 8) if image2d else ((0x8C, 9) if compiled else (0x84, 8))
         if ((lds, scratch, kernarg) != (lds_size, 0, size) or rsrc2 != expected_rsrc2
-                or properties != expected_properties or descriptor_addr + entry != code_addr):
+                or properties != expected_properties or (image2d and rsrc1 & 0x3f != 1)
+                or descriptor_addr + entry != code_addr):
             raise ValueError("kernel descriptor disagrees with the supported entry ABI")
-        return code, offsets, lds_size, compiled
+        return code, offsets, lds_size, compiled, image2d
     except (ELFError, struct.error, TypeError, IndexError, KeyError) as exc:
         raise ValueError("malformed AMDHSA code object") from exc
