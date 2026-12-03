@@ -253,6 +253,7 @@ int wmain(int argc, wchar_t** argv) {
             return 2;
         }
     }
+    const bool waveCompute = argc > 1 && std::wcscmp(argv[1], L"--openmw-compute") == 0;
     const bool pond = argc > 1 && std::wcscmp(argv[1], L"--openmw-pond") == 0;
     const bool ripples = argc > 1 && std::wcscmp(argv[1], L"--openmw-ripples") == 0;
     const bool openmw = argc > 1 && std::wcscmp(argv[1], L"--openmw-fresnel") == 0;
@@ -262,21 +263,21 @@ int wmain(int argc, wchar_t** argv) {
     const bool motion = argc > 1 && std::wcscmp(argv[1], L"--3d-moving-outline") == 0;
     const bool nativeImage = argc > 1 && std::wcscmp(argv[1], L"--3d-native-image") == 0;
     const bool threeD = nativeImage || (argc > 1 && std::wcscmp(argv[1], L"--3d") == 0);
-    const int first = threeD || motion || graphics || quake || stk || openmw || ripples || pond ? 2 : 1;
+    const int first = threeD || motion || graphics || quake || stk || openmw || ripples || pond || waveCompute ? 2 : 1;
     if (argc > first + 1) {
-        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image | --3d-moving-outline | --3d-translated-graphics | --vkquake-fog | --stk-motion | --openmw-fresnel | --openmw-ripples | --openmw-pond] [carpeta]\n");
+        std::fprintf(stderr, "Uso: rdna2_night_textures.exe [--3d | --3d-native-image | --3d-moving-outline | --3d-translated-graphics | --vkquake-fog | --stk-motion | --openmw-fresnel | --openmw-ripples | --openmw-pond | --openmw-compute] [carpeta]\n");
         return 2;
     }
     const fs::path output = argc > first ? fs::path(argv[first]) :
-                            fs::path(pond ? L"rdna2-openmw-pond" : ripples ? L"rdna2-openmw-ripples" : openmw ? L"rdna2-openmw-fresnel" : stk ? L"rdna2-stk-motion" : quake ? L"rdna2-vkquake-fog" : graphics ? L"rdna2-translated-graphics" :
+                            fs::path(waveCompute ? L"rdna2-openmw-compute" : pond ? L"rdna2-openmw-pond" : ripples ? L"rdna2-openmw-ripples" : openmw ? L"rdna2-openmw-fresnel" : stk ? L"rdna2-stk-motion" : quake ? L"rdna2-vkquake-fog" : graphics ? L"rdna2-translated-graphics" :
                                      motion ? L"rdna2-moving-outline" :
                                      nativeImage ? L"rdna2-native-image" :
                                      (threeD ? L"rdna2-night-3d" : L"rdna2-night-textures"));
     try {
         Gpu g;
         InitWarp(g);
-        if (ripples || pond) {
-            VerifyOpenMWRipples(g, output, pond);
+        if (ripples || pond || waveCompute) {
+            VerifyOpenMWRipples(g, output, pond, waveCompute);
         } else if (openmw) {
             VerifyOpenMWFresnel(g, output);
         } else if (stk) {
